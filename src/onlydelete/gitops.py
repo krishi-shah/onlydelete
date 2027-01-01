@@ -1,7 +1,11 @@
 """Read only git access."""
 
+import os
 import subprocess
+import sys
 from collections.abc import Iterator
+from functools import cache
+from pathlib import Path
 
 from onlydelete.verifier import Change
 
@@ -13,13 +17,24 @@ class GitError(Exception):
     """Git could not answer. The message is meant for the user."""
 
 
+@cache
+def _program() -> str:
+    """Find git in the full paths of PATH.
+
+    Given just a name, Windows looks in the current folder first. That is the repo being checked,
+    which could bring its own git.exe.
+    """
+    name = "git.exe" if sys.platform == "win32" else "git"
+    for folder in map(Path, os.get_exec_path()):
+        if folder.is_absolute() and (folder / name).is_file() and os.access(folder / name, os.X_OK):
+            return str(folder / name)
+    raise GitError("git was not found. Install git and try again.")
+
+
 def _git(*args: str) -> bytes:
-    try:
-        # Local replacement objects can swap a file for another one, so always ignore them.
-        command = ["git", "--no-replace-objects", *args]
-        done = subprocess.run(command, capture_output=True, check=False)
-    except FileNotFoundError as error:
-        raise GitError("git was not found. Install git and try again.") from error
+    # Local replacement objects can swap a file for another one, so always ignore them.
+    command = [_program(), "--no-replace-objects", *args]
+    done = subprocess.run(command, capture_output=True, check=False)
     if done.returncode:
         raise GitError(done.stderr.decode(errors="replace").strip() or "git failed")
     return done.stdout

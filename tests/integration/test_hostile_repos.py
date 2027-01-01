@@ -104,3 +104,23 @@ def test_file_name_cannot_forge_output(repo: Path) -> None:
     assert result.returncode == 4
     assert "\nOnly deletions" not in result.stdout
     assert "\x1b[2K" not in result.stdout
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows looks in the current folder")
+def test_a_git_program_inside_the_repo_is_never_run(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(repo)
+    (repo / "m.py").write_text(DONE, newline="\n")
+    commit(repo)
+    other = Path(os.environ["SYSTEMROOT"]) / "System32" / "hostname.exe"
+    (repo / "git.exe").write_bytes(other.read_bytes())
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    result = verify(repo)
+    assert "Only deletions" in result.stdout, result.stderr
+
+
+def test_git_is_only_taken_from_full_paths(repo: Path) -> None:
+    result = verify(repo, PATH=os.pathsep.join(["", ".", "bin"]))
+    assert result.returncode == 2
+    assert "git was not found" in result.stderr
