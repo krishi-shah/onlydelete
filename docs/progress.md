@@ -58,6 +58,12 @@ The search also has a size limit now, so a file built to stall it is rejected in
 
 Known and accepted: `verify` proves that whole units were deleted, not that they were unused. Deleting a live method that overrides another one passes. The README says so.
 
+## Phase 2: detection and the decision point
+
+**No go.** One of five apps reached 100 removable lines, and the rule needed three. On two apps the scanner had never seen, at least 10 of 15 candidates were in use. Details are in [bench/phase2.md](../bench/phase2.md).
+
+The plan allows one round of work on the gates after a miss. That round is used.
+
 ### Next
 
-Phase 2: detection and the decision point.
+A decision by the owner. PLAN.md names two ways on: make `onlydelete verify` a small tool of its own, or move to another idea.
