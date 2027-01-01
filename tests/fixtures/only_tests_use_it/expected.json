@@ -1,0 +1,7 @@
+{
+  "app": true,
+  "pass": [],
+  "kept": {
+    "helper": "tests"
+  }
+}

@@ -1,0 +1,6 @@
+[project]
+name = "demo"
+version = "1"
+
+[project.entry-points."host.plugins"]
+demo = "demo.plugin:activate"

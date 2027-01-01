@@ -1,0 +1,10 @@
+{
+  "app": false,
+  "pass": [
+    "_private"
+  ],
+  "kept": {
+    "public": "convention",
+    "Public.method": "convention"
+  }
+}

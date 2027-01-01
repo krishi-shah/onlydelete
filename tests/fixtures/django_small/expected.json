@@ -1,0 +1,13 @@
+{
+  "app": true,
+  "pass": [],
+  "kept": {
+    "Article": "convention",
+    "Article.get_absolute_url": "convention",
+    "Article.Meta": "convention",
+    "Upper": "convention",
+    "shout": "convention",
+    "Command": "convention",
+    "Command.handle": "convention"
+  }
+}

@@ -3,7 +3,9 @@
 from dataclasses import dataclass
 from typing import Literal
 
-Kind = Literal["function", "class", "method", "import", "package", "duplicate"]
+Kind = Literal[
+    "function", "class", "method", "import", "package", "duplicate", "type", "constant"
+]  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -22,3 +24,10 @@ class Candidate:
     end_line: int
     file_sha256: str
     group_id: str | None = None
+
+
+@dataclass(frozen=True)
+class GateResult:
+    gate: str
+    status: Literal["pass", "doubt", "fail", "skipped"]
+    detail: str

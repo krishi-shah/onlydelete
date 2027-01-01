@@ -1,0 +1,9 @@
+{
+  "app": true,
+  "pass": [
+    "hidden"
+  ],
+  "kept": {
+    "hook": "convention"
+  }
+}

@@ -10,6 +10,7 @@ import warnings
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 
 from onlydelete.models import Candidate, Kind
 
@@ -28,6 +29,7 @@ class Deletion:
     source: bytes
     deleted: tuple[Candidate, ...]
     refused: tuple[Refusal, ...]
+    cut: frozenset[int] = frozenset()
 
 
 class _Unreadable(Exception):
@@ -52,6 +54,8 @@ class _Unit:
 
 
 class _Source:
+    """A file that was read once. Nothing changes it afterwards."""
+
     def __init__(self, data: bytes) -> None:
         if re.search(rb"\r(?!\n)", data):
             raise _Unreadable("the file uses line endings that Only Delete does not support")
@@ -139,8 +143,10 @@ class _Source:
     def _continues(self, line: int) -> bool:
         return line > 1 and self.utf8[line - 2].rstrip(b"\r\n").endswith(b"\\")
 
-    def is_blank(self, line: int) -> bool:
-        return not self.lines[line - 1].strip()
+
+@lru_cache(maxsize=10_000)
+def _read(data: bytes) -> _Source:
+    return _Source(data)
 
 
 def _parse(data: bytes) -> ast.Module:
@@ -173,9 +179,24 @@ def _end(node: ast.stmt) -> int:
 def candidates_in(path: str, source: bytes) -> list[Candidate]:
     """List everything in a file that the engine knows how to delete."""
     try:
-        parsed = _Source(source)
+        return _candidates(path, source, _read(source))
     except _Unreadable:
         return []
+
+
+def definitions_in(
+    path: str, source: bytes
+) -> tuple[ast.Module, list[tuple[Candidate, ast.stmt]]] | None:
+    """Return the tree and its functions, classes and methods, or None if it is unreadable."""
+    try:
+        parsed = _read(source)
+    except _Unreadable:
+        return None
+    found = zip(_candidates(path, source, parsed), parsed.units, strict=True)
+    return parsed.tree, [(c, unit.stmt) for c, unit in found if unit.alias is None]
+
+
+def _candidates(path: str, source: bytes, parsed: _Source) -> list[Candidate]:
     digest = hashlib.sha256(source).hexdigest()
     seen: Counter[tuple[str, str]] = Counter()
     found = []
@@ -193,7 +214,7 @@ def candidates_in(path: str, source: bytes) -> list[Candidate]:
 def delete(source: bytes, approved: Sequence[Candidate]) -> Deletion:
     """Remove the approved candidates from one file, or say why each one has to stay."""
     try:
-        parsed = _Source(source)
+        parsed = _read(source)
     except _Unreadable as error:
         return Deletion(source, (), tuple(Refusal(c, str(error)) for c in approved))
 
@@ -224,7 +245,30 @@ def delete(source: bytes, approved: Sequence[Candidate]) -> Deletion:
         kept,
         tuple(c for c in approved if c not in reasons),
         tuple(Refusal(c, reasons[c]) for c in approved if c in reasons),
+        frozenset(gone),
     )
+
+
+def cut(
+    source: bytes, blocks: Sequence[tuple[int, int]], pieces: Sequence[tuple[int, int]] = ()
+) -> tuple[bytes, frozenset[int]]:
+    """Cut from a file in any language. Return the rest and the numbers of the lines that went.
+
+    Blocks are whole lines, from the first to the last. Pieces are byte positions inside a line.
+    """
+    lines: list[bytes] = _LINE.findall(source)
+    gone = {n for first, last in blocks for n in range(first, last + 1)}
+    gone |= _extra_blanks(blocks, gone, [not line.strip() for line in lines])
+    kept = []
+    start = 0
+    for number, line in enumerate(lines, 1):
+        if number not in gone:
+            for first, last in sorted(pieces, reverse=True):
+                if start <= first and last <= start + len(line):
+                    line = line[: first - start] + line[last - start :]
+            kept.append(line)
+        start += len(lines[number - 1])
+    return b"".join(kept), frozenset(gone)
 
 
 def _whole_statements(units: set[_Unit]) -> set[ast.stmt]:
@@ -334,7 +378,6 @@ def _is_string(stmt: ast.stmt) -> bool:
 
 def _lines_to_cut(parsed: _Source, units: list[_Unit]) -> set[int]:
     whole = _whole_statements(set(units))
-    total = len(parsed.lines)
     cut: set[int] = set()
     spans = []
     for unit in units:
@@ -356,13 +399,19 @@ def _lines_to_cut(parsed: _Source, units: list[_Unit]) -> set[int]:
                 last += 1
         cut.update(range(first, last + 1))
         spans.append((first, last))
+    return cut | _extra_blanks(spans, cut, [not line.strip() for line in parsed.lines])
 
-    # Each cut leaves two blank gaps next to each other. Keep the longer one.
+
+def _extra_blanks(
+    spans: Sequence[tuple[int, int]], already_cut: set[int], blank: Sequence[bool]
+) -> set[int]:
+    """Each cut leaves two blank gaps next to each other. Keep the longer one."""
+    cut, total = set(already_cut), len(blank)
     for first, last in spans:
         above, below = first - 1, last + 1
-        while above >= 1 and (above in cut or parsed.is_blank(above)):
+        while above >= 1 and (above in cut or blank[above - 1]):
             above -= 1
-        while below <= total and (below in cut or parsed.is_blank(below)):
+        while below <= total and (below in cut or blank[below - 1]):
             below += 1
         gap_above = [n for n in range(first - 1, above, -1) if n not in cut]
         gap_below = [n for n in range(last + 1, below) if n not in cut]
@@ -370,4 +419,4 @@ def _lines_to_cut(parsed: _Source, units: list[_Unit]) -> set[int]:
             cut.update(gap_above + gap_below)
         else:
             cut.update(gap_above if len(gap_above) < len(gap_below) else gap_below)
-    return cut
+    return cut - already_cut

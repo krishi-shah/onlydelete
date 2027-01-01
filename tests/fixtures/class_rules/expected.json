@@ -1,0 +1,13 @@
+{
+  "app": true,
+  "pass": [
+    "Plain.dead_method",
+    "Orphan"
+  ],
+  "kept": {
+    "Worker.run_it": "convention",
+    "Registered": "convention",
+    "Writer.isatty": "convention",
+    "Auto": "convention"
+  }
+}

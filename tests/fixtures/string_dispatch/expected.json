@@ -1,0 +1,9 @@
+{
+  "app": true,
+  "pass": [],
+  "kept": {
+    "do_start": "convention",
+    "handle_stop": "text",
+    "named_in_yaml": "text"
+  }
+}

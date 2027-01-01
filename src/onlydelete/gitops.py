@@ -179,6 +179,28 @@ def _changes(base: str, head: str, env: Mapping[str, str] = _NO_ENV) -> Iterator
         )
 
 
+def project_files(folder: str) -> tuple[Path, str, dict[str, bool]]:
+    """Return the repo's root, the folder inside it, and every file that git does not ignore.
+
+    The value of a file says whether git can bring it back after a change. That is not so for new
+    files, and not for files that git was told to treat as unchanged.
+    """
+    root = _git("-C", folder, "rev-parse", "--show-toplevel").decode().rstrip("\r\n")
+    inside = _git("-C", folder, "rev-parse", "--show-prefix").decode().rstrip("\r\n")
+    files = {}
+    for new, option in ((True, "--others"), (False, "--cached")):
+        listed = _git("-C", root, "ls-files", "-z", "-v", option, "--exclude-standard")
+        for entry in listed.split(b"\0")[:-1]:
+            files[entry[2:].decode(errors="surrogateescape")] = not new and entry[:1] == b"H"
+    return Path(root), inside, files
+
+
+def has_uncommitted_changes(root: Path) -> bool:
+    """New files do not count, because a cleanup never touches them."""
+    options = ["--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=all"]
+    return bool(_git("-c", "core.fsmonitor=false", "-C", str(root), "status", *options))
+
+
 def _blob(mode: str, object_id: str, env: Mapping[str, str]) -> bytes:
     if mode in (_ABSENT, _SUBMODULE):
         return b""

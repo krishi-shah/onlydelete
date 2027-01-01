@@ -1,0 +1,8 @@
+{
+  "app": true,
+  "pass": [],
+  "kept": {
+    "index": "convention",
+    "teardown": "convention"
+  }
+}
