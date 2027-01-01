@@ -14,22 +14,30 @@ Cleanup changes are hard to review, because one edited line can hide among hundr
 Run it on your own machine or as a GitHub Action. It does not matter whether a person, a script or an AI agent wrote the cleanup.
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="Animated demo in two parts. First, a cleanup deletes an unused function and onlydelete verify passes it. Then another cleanup deletes the same function but also changes return user.is_admin to return True, and onlydelete verify rejects it." width="100%">
+  <img src="docs/assets/demo.gif" alt="Animated demo in two parts. First, a cleanup deletes an unused function and onlydelete passes it. Then another cleanup deletes the same function but also changes return user.is_admin to return True, and onlydelete rejects it." width="100%">
 </p>
 
 ## Quick start
 
-You need git and [uv](https://docs.astral.sh/uv/).
+Install it once. You need git and [uv](https://docs.astral.sh/uv/).
 
 ```text
 uv tool install git+https://github.com/krishi-shah/onlydelete
 ```
 
-Then, inside any git repository:
+Then delete some code in any git repository, and run:
 
 ```text
-onlydelete verify main my-cleanup-branch
+onlydelete
 ```
+
+That is all. It checks your current branch against the main branch, including work that you have not committed yet.
+
+| Command | What it checks |
+| --- | --- |
+| `onlydelete` | Your current work, committed or not |
+| `onlydelete my-branch` | The commits of another branch |
+| `onlydelete v1.0 v1.1` | Everything between two commits, tags or branches |
 
 This is the real output for [a cleanup that was merged into Black](https://github.com/psf/black/pull/5041):
 
@@ -44,15 +52,18 @@ src/black/parsing.py
 Only deletions. Lines removed: 24. Added lines: 0
 ```
 
-The two commits are compared directly. If `main` has moved on since the branch started, use the commit where they split, which `git merge-base main my-cleanup-branch` prints.
+<details>
+<summary>Use it in scripts</summary>
+
+Add `--json` for a result that scripts can read. The exit code tells you the answer:
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Only whole units were deleted, or nothing changed |
-| 2 | The check could not run, for example because of an unknown commit |
+| 2 | The check could not run, for example because of an unknown branch |
 | 4 | The change does something else |
 
-Add `--json` for a result that scripts can read.
+</details>
 
 ## Use it on pull requests
 
@@ -77,7 +88,7 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: krishi-shah/onlydelete@v0.2.0
+      - uses: krishi-shah/onlydelete@v0.3.0
 ```
 
 The list of removed names appears in the summary of the run. For other events, set the inputs `base` and `head`. If the checkout is not in the workspace folder, set `path`.
@@ -86,7 +97,7 @@ Keep it in a job of its own, so that no code from the pull request runs before i
 
 ## How it works
 
-1. It reads both versions of every changed file from git. It never runs your code.
+1. It reads both versions of every changed file. It never runs your code, and it never changes your files.
 2. It looks for a way to turn the old file into the new one by copying lines byte for byte and skipping whole units. If there is none, the change is rejected. A deleted file counts as one whole unit.
 3. It compares the syntax trees and docstrings, so the code that is left must still mean the same.
 4. It checks that a removed name does not fall back to an earlier definition in the same file.
@@ -123,7 +134,7 @@ uv sync
 uv run pytest -q
 ```
 
-Found a change that `verify` accepts but should not? That is the most serious bug this project can have. Please [open an issue](https://github.com/krishi-shah/onlydelete/issues) with the code before and after.
+Found a change that Only Delete accepts but should not? That is the most serious bug this project can have. Please [open an issue](https://github.com/krishi-shah/onlydelete/issues) with the code before and after.
 
 ## License
 
