@@ -45,4 +45,4 @@ mycli cannot reach 100 lines at all. Redash and spotDL could only do so if nearl
 * Frameworks call code in more ways than a fixed list of rules can cover.
 * The plan used Vulture to find candidates and our own graph to confirm each one. The graph has to agree anyway, so Vulture added nothing and was left out of the scanner.
 
-The experimental scanner is on the branch `phase-2-scan`. It is not part of the tool.
+The scanner came back later as `onlydelete clean`, with stricter rules. See [clean.md](clean.md).
