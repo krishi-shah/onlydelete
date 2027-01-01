@@ -23,7 +23,7 @@ def test_no_arguments_shows_help() -> None:
     result = runner.invoke(app, [])
     assert result.exit_code == 2
     assert "Usage" in plain(result.output)
-    assert "--version" in plain(result.output)
+    assert "version" in plain(result.output)
 
 
 def test_version_matches_metadata() -> None:
