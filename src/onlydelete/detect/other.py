@@ -28,11 +28,13 @@ from onlydelete.detect.languages import (
 from onlydelete.detect.other_imports import Import, go_leftovers, unused_imports
 from onlydelete.engine import cut
 from onlydelete.models import Kind
+from onlydelete.verifier import verify_file
 
 _IN_STRING = re.compile(rb"""["'`][\w.:#/$>-]*$""")
-# These comments tell a tool something, so they do not belong to the code below them.
+# These comments speak about more than the code below them, so they stay.
 _DIRECTIVE = re.compile(
-    rb"#\s*(end)?region|eslint-|prettier|clang-format|@ts-|istanbul|^/[*/]\s*c8"
+    rb"#\s*(end)?region|eslint-(?!disable-next)|prettier-ignore-|clang-format|istanbul ignore file"
+    rb"|^/[*/]\s*c8 ignore (start|stop)|MARK:"
 )
 _TIED = re.compile(rb"^//(go:|export\s)")
 _LARGEST = 1_000_000
@@ -301,6 +303,9 @@ def _edit(
         return "without it the file would no longer be a module"
     if _shape(after, lambda _: False) != _shape(source.root, _Gone(gone, pieces)):
         return "the code around it would be read in a different way"
+    # The check shares no rules with the code above, and it has to agree.
+    if problems := verify_file(source.path, source.data, data).problems:
+        return f"the check of the result says: {problems[0]}"
     return Edit(data, gone)
 
 

@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from onlydelete.cli import app
 
+BOTH = "import { a, c } from './a';\nc(a);\n"
 SAMPLES: dict[str, dict[str, str]] = {
     "javascript module": {
         "package.json": '{"private": true}\n',
@@ -360,10 +361,13 @@ def clean(root: Path, *args: str) -> str:
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
 @pytest.mark.parametrize("name", SAMPLES)
-def test_sample(name: str, newline: str, tmp_path: Path) -> None:
+def test_sample(name: str, newline: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     files = SAMPLES[name]
     make_repo(tmp_path, files, newline)
     clean(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    checked = CliRunner().invoke(app, [])
+    assert checked.exit_code == 0, checked.output
     for path, text in files.items():
         want = [line for line in text.splitlines() if "CUT" not in line and line.strip()]
         data = (tmp_path / path).read_bytes().decode()
@@ -402,6 +406,21 @@ def test_code_that_is_there_on_purpose(name: str, text: str, tmp_path: Path) -> 
     make_repo(tmp_path, {name: text})
     clean(tmp_path)
     assert (tmp_path / name).read_text() == text
+
+
+@pytest.mark.parametrize("note", ["// eslint-disable-next-line max-len", "// prettier-ignore"])
+def test_a_note_for_the_next_line_does_not_move_to_other_code(note: str, tmp_path: Path) -> None:
+    start, end = "export const a = b;\n\n", "export function c() {\n  d();\n}\n"
+    make_repo(tmp_path, {"a.ts": f"{start}{note}\nfunction gone() {{}}\n{end}", "b.ts": BOTH})
+    clean(tmp_path)
+    assert (tmp_path / "a.ts").read_text() == start + end
+
+
+def test_keeps_code_in_a_file_that_the_check_cannot_read(tmp_path: Path) -> None:
+    text = "int x = ;\nstatic int gone(void) { return 1; }\n"
+    make_repo(tmp_path, {"a.c": text})
+    clean(tmp_path)
+    assert (tmp_path / "a.c").read_text() == text
 
 
 @pytest.mark.parametrize("setting", ["verbatimModuleSyntax", "importsNotUsedAsValues"])
