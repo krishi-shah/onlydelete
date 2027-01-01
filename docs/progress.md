@@ -28,7 +28,7 @@ Local checks on Windows also pass: tests on Python 3.11, 3.13 and 3.14, ruff and
 
 Extra checks, run once by hand and not part of the test suite:
 
-* Random deletions in 1,455 standard library files on Python 3.11 and 3.14, 76,337 units in total. The engine and verifier never disagreed in the final run. An earlier run found one false rejection, now fixed and covered by a test.
+* Random deletions in 1,455 standard library files on Python 3.11 and 3.14, 76,185 units in total. The engine and verifier never disagreed in the final run, which came after the hostile review. An earlier run found one false rejection, now fixed and covered by a test.
 * `onlydelete verify` on four merged cleanup PRs. It accepted psf/black#5041 and beetbox/beets#6473, where git also shows no added lines. It rejected pypa/pipenv#6776 and networkx/networkx#8572, where git shows added lines.
 
 ### Changed from the plan
@@ -38,9 +38,26 @@ Extra checks, run once by hand and not part of the test suite:
 
 ### Not done
 
-* The separate hostile review session that PLAN.md section 14 asks for after this phase.
 * Deleting whole files and package entries. The verifier rejects both for now.
+
+### Hostile review
+
+The attacks are in `tests/unit/test_hostile.py` and `tests/integration/test_hostile_repos.py`. These got through at first. All are fixed, and each one is now a test.
+
+| Found | Effect before the fix |
+| --- | --- |
+| A `.gitmodules` setting hid a submodule change | `verify` passed a change that did more than delete |
+| A git replacement object hid an edit | `verify` passed a change that did more than delete |
+| A license or script metadata below line 2 touched the first unit | It was deleted with that unit |
+| A comment that looks like a shebang moved to line 1 | The file could start with another program |
+| An import in a `try` body that tests for a feature | The engine removed it, which changes behavior |
+| Strict mode ignored the file version of an approval | An old approval could cover new code |
+| A file name that the console cannot show | `verify` crashed instead of giving a result |
+
+The search also has a size limit now, so a file built to stall it is rejected instead.
+
+Known and accepted: `verify` proves that whole units were deleted, not that they were unused. Deleting a live method that overrides another one passes. The README says so.
 
 ### Next
 
-The hostile review, then Phase 2: detection and the decision point.
+Phase 2: detection and the decision point.

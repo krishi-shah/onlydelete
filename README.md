@@ -59,11 +59,11 @@ Add `--json` for a result that scripts can read.
 2. It looks for a way to turn the old file into the new one by copying lines byte for byte and skipping whole units. If there is none, the change is rejected.
 3. It compares the syntax trees and docstrings, so the code that is left must still mean the same.
 
-An edited constant, a deleted `not`, an added `pass`, a new file and reformatted code are all rejected. Only blank lines and comments right beside a removed unit may go with it.
+An edited constant, a deleted `not`, an added `pass`, a new file and reformatted code are all rejected. Blank lines beside a removed unit may go with it, and so may the comments that touch a removed function or class.
 
 ## Limits
 
-* It does **not** tell you whether the deleted code was unused. Static analysis and tests cannot prove that for Python, because reflection, plugins and outside callers can always exist.
+* It does **not** tell you whether the deleted code was unused. Deleting a live security check passes too, if the check is a whole function or method, so read the list of removed names. Static analysis and tests cannot prove that for Python, because reflection, plugins and outside callers can always exist.
 * It rejects some changes that may be fine but that it cannot prove: deleting a whole file, removing a constant, or removing one name from a shared import line.
 * It checks Python files only. A change to any other file is rejected.
 

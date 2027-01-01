@@ -180,10 +180,12 @@ Refuse the operation when:
 * Several statements share one line.
 * The text after the unit would turn into a docstring, or a comment would move up and change the file encoding.
 * It is a `__future__` import or a star import.
+* It is an import inside a `try` body, which may test whether something is available.
+* A comment would move to the first line and become a shebang.
 * The file does not parse, or its encoding cannot be preserved.
 * The file changed since the scan. Compare a stored SHA 256.
 
-Comments that touch the unit at the same indent go with it, except a block at the top of the file, which may be a license or an encoding line. Of the two blank gaps around a unit, the longer one stays.
+Comments that touch a function or class at the same indent go with it. Comments above all code stay, because they may be a license, a shebang, an encoding line or script metadata. Comments above an import always stay, because they are usually headings. Of the two blank gaps around a unit, the longer one stays.
 
 The engine only cuts byte ranges. It never adjusts line endings, encoding or the end of the file. If the last function of a file with no final newline is removed, the newline before it stays, because trimming it would make git show an added line. Never run a formatter.
 
@@ -198,7 +200,7 @@ The engine only cuts byte ranges. It never adjusts line endings, encoding or the
 5. Python files still parse.
 6. **Bytes match:** the final bytes equal the original bytes with the removed ranges cut out. The verifier works out those ranges itself, and never takes them from the engine. This catches whitespace edits that rule 1 ignores.
 
-How it is built: the verifier searches for any way to turn the old file into the new one by copying lines byte for byte and skipping whole units. This enforces rules 1, 2 and 6 at once. It then compares syntax trees and docstrings for rule 3. Blank lines and comments beside a removed unit may stay or go.
+How it is built: the verifier searches for any way to turn the old file into the new one by copying lines byte for byte and skipping whole units. This enforces rules 1, 2 and 6 at once. It then compares syntax trees and docstrings for rule 3. Blank lines beside a removed unit may stay or go, and so may the comments that touch a removed function or class. In strict mode, an approval counts only for the exact file version it was made for. Git settings, `.gitmodules` and replacement objects must never hide a change.
 
 The verifier has two modes:
 
