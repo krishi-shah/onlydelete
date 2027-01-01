@@ -15,7 +15,7 @@ Only Delete does two things:
 * **`onlydelete`** checks a cleanup that someone else made, such as a person, a script or an AI agent. It proves that the change only deletes whole pieces of Python code, so that no edited line can hide among hundreds of deleted ones.
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="Animated demo in two parts. First, a cleanup deletes an unused function and onlydelete passes it. Then another cleanup deletes the same function but also changes return user.is_admin to return True, and onlydelete rejects it." width="100%">
+  <img src="docs/assets/demo.gif" alt="Animated demo in two parts. First, onlydelete clean deletes an unused function from a Python file and another from a TypeScript file. Then a cleanup deletes an unused function but also changes return user.is_admin to return True, and onlydelete rejects it." width="100%">
 </p>
 
 We tried it on 44 merged pull requests from different projects that say they remove unused or dead code. Only Delete could prove it for 14 of them. The other 30 also edited code, removed single lines inside a function, or changed files that are not Python. For those, it names the files that need a closer look.
