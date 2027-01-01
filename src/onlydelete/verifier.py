@@ -4,12 +4,16 @@ This module must never import the engine, and it takes nothing from it except th
 It does not ask what was removed. It searches for any way to turn the old file into the new one
 by skipping whole units and copying every other line byte for byte. If there is none, the change
 is rejected. It then compares the meaning of what is left, using the syntax tree.
+
+There is one exception to copying: an import may be written again with fewer names.
 """
 
 import ast
 import builtins
+import difflib
 import hashlib
 import io
+import sys
 import tokenize
 import warnings
 from collections import Counter
@@ -45,6 +49,7 @@ class FileReport:
     problems: tuple[str, ...] = ()
     removed: tuple[RemovedUnit, ...] = ()
     lines_removed: int = 0
+    lines_added: int = 0  # only for imports that were written again with fewer names
 
 
 @dataclass(frozen=True)
@@ -69,7 +74,7 @@ class _Binding:
 
 @dataclass(frozen=True)
 class _Unit:
-    node: ast.AST
+    nodes: tuple[ast.AST, ...]
     home: ast.AST  # the module, class or function whose names it changes
     binds: tuple[_Binding, ...]
     keys: tuple[_Key, ...]
@@ -78,6 +83,18 @@ class _Unit:
     stops: tuple[int, ...]  # lines where the file may resume after the cut
     takes_blanks: bool = True  # blank lines beside the unit may go with it
     shares_name: bool = False  # it repeats an earlier name on purpose
+    rewritten: range = range(0)  # lines of the new file that replace it, for a shortened import
+
+
+@dataclass(frozen=True)
+class _Import:
+    """An import that has its lines to itself."""
+
+    node: ast.Import | ast.ImportFrom
+    home: ast.AST
+    lines: range  # counted from 0
+    comments: Counter[str]
+    endings: tuple[bytes, ...]
 
 
 @dataclass(frozen=True)
@@ -101,10 +118,10 @@ def verify_change(change: Change, approved: Collection[Candidate] | None = None)
         problem = f"the file mode changed from {change.old_mode} to {change.new_mode}"
     elif change.old_mode not in _REGULAR_FILES:
         problem = "this is not a regular file"
-    elif not change.path.endswith((".py", ".pyi")):
-        problem = "only Python files can be checked"
     elif change.new_mode is None:
         return _whole_file(change, approved)
+    elif not change.path.endswith((".py", ".pyi")):
+        problem = "this is not a Python file, so it can only be deleted as a whole"
     else:
         return verify_file(change.path, change.before, change.after, approved)
     return FileReport(change.path, (problem,))
@@ -115,6 +132,8 @@ def _whole_file(change: Change, approved: Collection[Candidate] | None) -> FileR
     if approved is not None:
         return FileReport(change.path, ("the whole file was deleted, which nobody approved",))
     lines = change.before.count(b"\n") + (change.before[-1:] not in (b"", b"\n"))
+    if b"\0" in change.before[:8000]:  # git does not count the lines of a binary file either
+        lines = 0
     return FileReport(change.path, (), (RemovedUnit("file", change.path, 1, lines),), lines)
 
 
@@ -123,7 +142,8 @@ def verify_file(
 ) -> FileReport:
     """Strict mode when `approved` is given: only those candidates may be missing.
 
-    Without it, any whole function, class, method, import or constant may be missing.
+    Without it, any whole function, class, method, import or constant may be missing, and an
+    import may lose some of its names.
     """
     if before == after:
         return FileReport(path)
@@ -144,14 +164,22 @@ def verify_file(
         layout = _Layout(old, before)
         units = [u for u in _units(old, layout) if allowed is None or allowed.issuperset(u.keys)]
         lines_before, lines_after = before.splitlines(True), after.splitlines(True)
-        cuts = _explain(lines_before, lines_after, units, layout.blanks)
+        try:
+            cuts = _explain(lines_before, lines_after, units, layout.blanks, {}, {})
+        except _Rejected:
+            imports = _imports(old, layout, lines_before)
+            if allowed is not None or not imports:
+                raise
+            shorter = _imports(new, _Layout(new, after), lines_after)
+            cuts = _explain(lines_before, lines_after, units, layout.blanks, imports, shorter)
         _compare_meaning(old, new, cuts)
     except _Rejected as error:
         return FileReport(path, (str(error),))
     except RecursionError:
         return FileReport(path, ("the file is nested too deeply to check",))
-    removed = len(lines_before) - len(lines_after)
-    return FileReport(path, (), tuple(u.label for u in cuts), removed)
+    added = sum(_new_lines(unit, lines_before, lines_after) for unit in cuts)
+    removed = len(lines_before) - len(lines_after) + added
+    return FileReport(path, (), tuple(u.label for u in cuts), removed, added)
 
 
 def _encoding(data: bytes) -> str:
@@ -172,16 +200,23 @@ def _parse(data: bytes, which: str) -> ast.Module:
             )  # the project's own syntax warnings are not ours to show
             return ast.parse(data)
     except (SyntaxError, ValueError, LookupError, MemoryError) as error:
-        raise _Rejected(f"the {which} file does not parse: {error}") from error
+        python = f"Python {sys.version_info.major}.{sys.version_info.minor}"
+        raise _Rejected(f"the {which} file does not parse with {python}: {error}") from error
 
 
 def _explain(
-    old: list[bytes], new: list[bytes], units: list[_Unit], blanks: frozenset[int]
+    old: list[bytes],
+    new: list[bytes],
+    units: list[_Unit],
+    blanks: frozenset[int],
+    imports: dict[int, _Import],
+    shorter: dict[int, _Import],
 ) -> list[_Unit]:
     """Find units whose removal turns `old` into `new`, or reject.
 
     Every old line is either copied exactly or skipped. Only whole units may be skipped, and blank
     lines that touch one: after "cut" they may follow, and "skipping" has to end in a cut.
+    An import from `imports` may also turn into one from `shorter` that has fewer names.
     """
     begins: dict[int, list[_Unit]] = {}
     for unit in units:
@@ -194,6 +229,7 @@ def _explain(
     first = _Step(0, 0, "copied")
     waiting[0].append(first)
     furthest = 0
+    names_read = 0
 
     def reach(step: _Step, source: _Step, unit: _Unit | None) -> None:
         if step.old - step.new <= surplus and step not in origin:
@@ -216,6 +252,12 @@ def _explain(
                     for stop in unit.stops:
                         move_after: _Move = "cut" if unit.takes_blanks else "copied"
                         reach(_Step(stop, j, move_after), step, unit)
+            if step.move != "skipping" and i in imports and j in shorter:
+                names_read += len(imports[i].node.names)
+                if names_read > _SEARCH_LIMIT * 5:
+                    raise _Rejected("the file repeats itself too much to check")
+                if found := _shortened(imports[i], shorter[j]):
+                    reach(_Step(found.stops[0], found.rewritten.stop, "copied"), step, found)
 
     ends = [s for s in waiting[len(old)] if s.new == len(new) and s.move != "skipping"]
     if not ends:
@@ -232,6 +274,68 @@ def _explain(
     return cuts[::-1]
 
 
+def _imports(tree: ast.Module, layout: "_Layout", lines: list[bytes]) -> dict[int, _Import]:
+    """Find every import that may lose names, by the line where it starts."""
+    found = {}
+    for node, home, _, _ in _definitions(tree, tree, "", False):
+        if not isinstance(node, ast.Import | ast.ImportFrom) or not _may_go(node):
+            continue
+        first, last = node.lineno, node.end_lineno or node.lineno
+        if layout.is_alone(first, last) and layout.split.isdisjoint({first, last}):
+            place = range(first - 1, last)
+            comments = Counter(c for n in place for c in layout.comments.get(n + 1, []))
+            endings = tuple(lines[n][len(lines[n].rstrip(b"\r\n")) :] for n in place)
+            found[place.start] = _Import(node, home, place, comments, endings)
+    return found
+
+
+def _shortened(old: _Import, new: _Import) -> _Unit | None:
+    """Describe the names that `new` lost. None if it differs from `old` in any other way."""
+    a, b = old.node, new.node
+    if isinstance(a, ast.ImportFrom) and isinstance(b, ast.ImportFrom):
+        same = (a.module, a.level) == (b.module, b.level)
+    else:
+        same = type(a) is type(b)
+    if not same or a.col_offset != b.col_offset or len(new.lines) > len(old.lines):
+        return None
+    if new.comments - old.comments or old.endings[-1] != new.endings[-1]:
+        return None
+    if not set(new.endings) <= set(old.endings):
+        return None
+    kept = iter(b.names)
+    wanted = next(kept, None)
+    gone = []
+    for alias, bind in zip(a.names, _imported(a), strict=True):
+        if wanted and (alias.name, alias.asname) == (wanted.name, wanted.asname):
+            wanted = next(kept, None)
+        else:
+            gone.append((alias, bind))
+    if wanted or not gone:
+        return None
+    first = gone[0][0].lineno
+    names = [(alias.asname or alias.name, alias.lineno) for alias, _ in gone]
+    return _Unit(
+        nodes=tuple(alias for alias, _ in gone),
+        home=old.home,
+        binds=tuple(bind for _, bind in gone),
+        keys=tuple(("import", name, line) for name, line in names),
+        label=RemovedUnit("import", ", ".join(n for n, _ in names), first, old.lines.stop),
+        starts=(old.lines.start,),
+        stops=(old.lines.stop,),
+        rewritten=new.lines,
+    )
+
+
+def _new_lines(unit: _Unit, old: list[bytes], new: list[bytes]) -> int:
+    """Count the lines of a shortened import that the old one did not have."""
+    if not unit.rewritten:
+        return 0
+    before = old[unit.starts[0] : unit.stops[0]]
+    after = new[unit.rewritten.start : unit.rewritten.stop]
+    same = difflib.SequenceMatcher(None, before, after, autojunk=False).get_matching_blocks()
+    return len(after) - sum(block.size for block in same)
+
+
 def _units(tree: ast.Module, layout: "_Layout") -> Iterator[_Unit]:
     """Yield every whole unit in the original file that a deletion may skip."""
     for node, home, scope, in_class in _definitions(tree, tree, "", False):
@@ -245,7 +349,7 @@ def _units(tree: ast.Module, layout: "_Layout") -> Iterator[_Unit]:
                 starts, stops = layout.edges(first, last, node.col_offset)
                 label = RemovedUnit(kind, name, first, last)
                 yield _Unit(
-                    node, home, (_Binding(node.name, first),), ((kind, name, first),), label,
+                    (node,), home, (_Binding(node.name, first),), ((kind, name, first),), label,
                     starts, stops, shares_name=_shares_name(node),
                 )  # fmt: skip
         elif isinstance(node, ast.Import | ast.ImportFrom):
@@ -287,7 +391,7 @@ def _constant_unit(node: ast.stmt, home: ast.Module, layout: "_Layout") -> Itera
         starts, _ = layout.edges(first, last, node.col_offset)
         label = RemovedUnit("constant", target.id, first, last)
         binds, keys = (_Binding(target.id, first),), (("constant", target.id, first),)
-        yield _Unit(node, home, binds, keys, label, starts, (last,))
+        yield _Unit((node,), home, binds, keys, label, starts, (last,))
 
 
 def _imported(node: ast.Import | ast.ImportFrom) -> list[_Binding]:
@@ -303,12 +407,16 @@ def _imported(node: ast.Import | ast.ImportFrom) -> list[_Binding]:
     return found
 
 
+def _may_go(node: ast.Import | ast.ImportFrom) -> bool:
+    """A star import has unknown effects, and a future import changes how the file compiles."""
+    future = isinstance(node, ast.ImportFrom) and node.module == "__future__"
+    return not future and all(alias.name != "*" for alias in node.names)
+
+
 def _import_units(
     node: ast.Import | ast.ImportFrom, home: ast.AST, layout: "_Layout"
 ) -> Iterator[_Unit]:
-    if any(a.name == "*" for a in node.names):
-        return
-    if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+    if not _may_go(node):
         return
     bound = [(a, a.asname or a.name, a.lineno, a.end_lineno or a.lineno) for a in node.names]
     binds = _imported(node)
@@ -316,7 +424,7 @@ def _import_units(
     if layout.is_alone(node.lineno, last) and layout.split.isdisjoint({node.lineno, last}):
         label = RemovedUnit("import", ", ".join(b[1] for b in bound), node.lineno, last)
         keys = tuple(("import", name, line) for _, name, line, _ in bound)
-        yield _Unit(node, home, tuple(binds), keys, label, (node.lineno - 1,), (last,))
+        yield _Unit((node,), home, tuple(binds), keys, label, (node.lineno - 1,), (last,))
     names_on = Counter(n for _, _, first, end in bound for n in range(first, end + 1))
     for (alias, name, first, end), bind in zip(bound, binds, strict=True):
         # Lines shared with the keyword, a bracket or another name are never a unit.
@@ -324,7 +432,7 @@ def _import_units(
         if alone and layout.holds_only_a_name(first, end):
             label = RemovedUnit("import", name, first, end)
             keys = (("import", name, first),)
-            yield _Unit(alias, home, (bind,), keys, label, (first - 1,), (end,), False)
+            yield _Unit((alias,), home, (bind,), keys, label, (first - 1,), (end,), False)
 
 
 def _definitions(
@@ -348,10 +456,11 @@ class _Layout:
         try:
             tokens = list(tokenize.tokenize(io.BytesIO(data).readline))
         except (tokenize.TokenError, SyntaxError, ValueError) as error:
-            raise _Rejected(f"the original file cannot be read as tokens: {error}") from error
+            raise _Rejected(f"the file cannot be read as tokens: {error}") from error
         code = tree.body[1:] if ast.get_docstring(tree, clean=False) is not None else tree.body
         self.first_code = code[0].lineno if code else 0
         self.comment_column: dict[int, int] = {}
+        self.comments: dict[int, list[str]] = {}
         self.begins: set[int] = set()  # a logical line starts here
         self.ends: set[int] = set()  # a logical line ends here
         self.split: set[int] = set()  # several statements share this line
@@ -367,6 +476,7 @@ class _Layout:
                 self.ends.add(line)
                 fresh = True
             elif token.type == tokenize.COMMENT:
+                self.comments.setdefault(line, []).append(token.string)
                 if line not in self.used:
                     self.comment_column[line] = token.start[1]
                 self.used.add(line)
@@ -411,7 +521,7 @@ class _Layout:
 
 def _compare_meaning(old: ast.Module, new: ast.Module, cuts: list[_Unit]) -> None:
     """Remove the cut nodes from the old tree. What is left must equal the new tree."""
-    gone = {id(unit.node) for unit in cuts}
+    gone = {id(node) for unit in cuts for node in unit.nodes}
     scopes = [
         node
         for node in ast.walk(old)

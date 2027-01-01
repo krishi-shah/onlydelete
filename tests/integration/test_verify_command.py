@@ -95,3 +95,29 @@ def test_moving_code_to_another_file_is_rejected(repo: Path) -> None:
     (repo / "other.py").write_bytes(b"y = 1\n" + BEFORE)
     commit()
     assert runner.invoke(app, ["verify", "HEAD~1", "HEAD"]).exit_code == 4
+
+
+def test_the_summary_says_how_much_is_left_to_read(repo: Path) -> None:
+    (repo / "bad.py").write_bytes(b"y = f()\n")
+    (repo / "notes.md").write_bytes(b"old\n")
+    commit()
+    (repo / NAME).write_bytes(b"import os\n\n\nx = 1\n")
+    (repo / "bad.py").write_bytes(b"y = g()\n")
+    (repo / "notes.md").unlink()
+    commit()
+    result = runner.invoke(app, ["verify", "HEAD~1", "HEAD"])
+    assert result.exit_code == 4
+    assert "1 of 3 files needs a closer look" in result.output
+
+
+def test_a_shortened_import_is_counted_like_git_does(repo: Path) -> None:
+    (repo / NAME).write_bytes(b"from a import b, c\nb()\n")
+    commit()
+    (repo / NAME).write_bytes(b"from a import b\nb()\n")
+    commit()
+    result = runner.invoke(app, ["verify", "HEAD~1", "HEAD"])
+    assert result.exit_code == 0
+    assert "removed import c (line 1)" in result.output
+    assert "Lines removed: 1. Added lines: 1 (shortened imports)" in result.output
+    payload = json.loads(runner.invoke(app, ["HEAD~1", "HEAD", "--json"]).output)
+    assert (payload["lines_removed"], payload["lines_added"]) == (1, 1)

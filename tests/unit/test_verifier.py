@@ -98,8 +98,8 @@ def test_rejects_attack(name: str) -> None:
         # A comment that moves to line 1 can become an encoding cookie.
         (b"import a\n# coding: latin-1\nx = 1\n", b"# coding: latin-1\nx = 1\n"),
         (codecs.BOM_UTF8 + b"import a\nx = 1\n", b"x = 1\n"),
-        # Removing one name rewrites the line.
-        (b"from a import b, c\n", b"from a import b\n"),
+        # An import may lose names, but never gain one.
+        (b"from a import b\n", b"from a import b, c\n"),
         (b"class A:\n    def a(self): pass\n", b"class A:\n"),
         (b"import a; x = 1\ny = 1\n", b"y = 1\n"),
         (b"if x: \\\n  import a\ny = 1\n", b"if x: \\\ny = 1\n"),
@@ -141,7 +141,6 @@ def test_strict_mode_needs_every_name_of_a_removed_import() -> None:
     "change",
     [
         Change("m.py", None, "100644", b"", AFTER),
-        Change("m.txt", "100644", None, b"a\n", b""),
         Change("m.py", "120000", None, b"n.py", b""),
         Change("m.py", "160000", None, b"", b""),
         Change("m.py", "100644", "100755", BEFORE, AFTER),
@@ -154,13 +153,15 @@ def test_rejects_added_deleted_mode_link_and_other_files(change: Change) -> None
 
 
 @pytest.mark.parametrize(
-    ("before", "lines"), [(BEFORE, 21), (b"", 0), (b"f()\nx", 2), (b"print 'python 2'\n", 1)]
+    ("before", "lines"),
+    [(BEFORE, 21), (b"", 0), (b"f()\nx", 2), (b"print 'python 2'\n", 1), (b"\x89PNG\n\0\n", 0)],
 )
-def test_accepts_the_deletion_of_a_whole_python_file(before: bytes, lines: int) -> None:
-    change = Change("a/m.py", "100644", None, before, b"")
+@pytest.mark.parametrize("path", ["a/m.py", "a/notes.md"])
+def test_accepts_the_deletion_of_a_whole_file(path: str, before: bytes, lines: int) -> None:
+    change = Change(path, "100644", None, before, b"")
     report = verify_change(change)
     assert report.problems == ()
     assert report.lines_removed == lines
-    assert [(u.kind, u.qualname, u.end_line) for u in report.removed] == [("file", "a/m.py", lines)]
+    assert [(u.kind, u.qualname, u.end_line) for u in report.removed] == [("file", path, lines)]
     # An approval is for a part of a file, never for all of it.
-    assert verify_change(change, candidates_in("a/m.py", before)).problems
+    assert verify_change(change, candidates_in(path, before)).problems

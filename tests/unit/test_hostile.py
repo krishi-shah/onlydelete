@@ -1,5 +1,6 @@
 """Attacks from the hostile review. Each one tries to slip past the engine or the verifier."""
 
+import sys
 import time
 from dataclasses import replace
 
@@ -223,3 +224,8 @@ def test_large_files_are_checked_quickly() -> None:
     start = time.perf_counter()
     assert not rejected("X = 1\nimport b\n" + rest, rest)
     assert time.perf_counter() - start < 10
+
+
+def test_a_file_that_does_not_parse_names_the_python_version() -> None:
+    [problem] = verify_file("m.py", b"import a\nx = = 1\n", b"x = = 1\n").problems
+    assert f"Python {sys.version_info.major}.{sys.version_info.minor}" in problem

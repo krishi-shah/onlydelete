@@ -73,7 +73,13 @@ def main(
     if as_json:
         lines = sum(report.lines_removed for report in reports)
         files = [asdict(report) for report in reports]
-        payload = {"ok": is_clean(reports), "lines_removed": lines, "files": files}
+        added = sum(report.lines_added for report in reports)
+        payload = {
+            "ok": is_clean(reports),
+            "lines_removed": lines,
+            "lines_added": added,
+            "files": files,
+        }
         typer.echo(json.dumps(payload, indent=2))
     else:
         typer.echo(compared + as_text(reports))
