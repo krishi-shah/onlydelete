@@ -13,6 +13,10 @@ Cleanup changes are hard to review, because one edited line can hide among hundr
 
 Run it on your own machine or as a GitHub Action. It does not matter whether a person, a script or an AI agent wrote the cleanup.
 
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="Animated demo in two parts. First, a cleanup deletes an unused function and onlydelete verify passes it. Then another cleanup deletes the same function but also changes return user.is_admin to return True, and onlydelete verify rejects it." width="100%">
+</p>
+
 ## Quick start
 
 You need git and [uv](https://docs.astral.sh/uv/).
