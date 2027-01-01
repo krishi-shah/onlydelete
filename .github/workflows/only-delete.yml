@@ -16,4 +16,4 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: krishi-shah/onlydelete@v0.6.0
+      - uses: krishi-shah/onlydelete@v0.6.1

@@ -130,7 +130,7 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: krishi-shah/onlydelete@v0.6.0
+      - uses: krishi-shah/onlydelete@v0.6.1
 ```
 
 The list of removed names appears in the summary of the run. For other events, set the inputs `base` and `head`. If the checkout is not in the workspace folder, set `path`.
