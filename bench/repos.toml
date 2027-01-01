@@ -1,0 +1,36 @@
+# Phase 2 decision point. Chosen from public facts only and committed before the first scan.
+# All are applications, so they are scanned with `--app`.
+# If one cannot be scanned for technical reasons, use the reserves in this order.
+
+[[repo]]
+name = "getredash/redash"
+commit = "ddcd45005c3cb00d82fefb3919e26bb44dc76e97"
+why = "Flask web app"
+
+[[repo]]
+name = "ArchiveBox/ArchiveBox"
+commit = "23f47e247b392d79c665ab877f60ebcc32311cdb"
+why = "Django web app"
+
+[[repo]]
+name = "lnbits/lnbits"
+commit = "6c6e68640d0960972a6a6cdda5a1be8f5042427f"
+why = "FastAPI web app"
+
+[[repo]]
+name = "dbcli/mycli"
+commit = "36ae73235c4adda533b73e12a62b45b1f6a97776"
+why = "Terminal app"
+
+[[repo]]
+name = "spotDL/spotify-downloader"
+commit = "58ced9af69dce17d33ff280bafbcc917a9dba0aa"
+why = "Command line tool"
+
+[[reserve]]
+name = "healthchecks/healthchecks"
+commit = "5be35706cf0a054fab1aff4d52ec3aa1e9a97ebc"
+
+[[reserve]]
+name = "getnikola/nikola"
+commit = "3cb22083f4883b6f103893a94ff1acaca71125f9"
