@@ -3,7 +3,8 @@
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from onlydelete.verifier import FileReport, RemovedUnit
+from onlydelete.explain import RemovedUnit
+from onlydelete.verifier import FileReport
 
 if TYPE_CHECKING:  # the GitHub Action does not need the parsers that this would load
     from onlydelete.clean import Item, Plan

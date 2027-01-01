@@ -17,30 +17,21 @@ import sys
 import tokenize
 import warnings
 from collections import Counter
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
 
+from onlydelete.explain import SEARCH_LIMIT, Rejected, RemovedUnit, explain
 from onlydelete.models import Candidate
 
+_PYTHON = (".py", ".pyi")
 _REGULAR_FILES = {"100644", "100755"}
-_SEARCH_LIMIT = 1_000_000
 _Definition = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
 _Key = tuple[str, str, int]
-_Move = Literal["copied", "cut", "skipping"]
 _DATA = (
     ast.Constant | ast.Tuple | ast.List | ast.Set | ast.Dict | ast.UnaryOp | ast.BinOp
     | ast.unaryop | ast.operator | ast.expr_context
 )  # fmt: skip
 _TYPE = _DATA | ast.Name | ast.Attribute | ast.Subscript
-
-
-@dataclass(frozen=True)
-class RemovedUnit:
-    kind: str
-    qualname: str
-    start_line: int
-    end_line: int
 
 
 @dataclass(frozen=True)
@@ -97,19 +88,6 @@ class _Import:
     endings: tuple[bytes, ...]
 
 
-@dataclass(frozen=True)
-class _Step:
-    """One point of the search: `old` lines read, `new` lines explained, and the last move."""
-
-    old: int
-    new: int
-    move: _Move
-
-
-class _Rejected(Exception):
-    """The change is not a pure deletion. The message says why."""
-
-
 def verify_change(change: Change, approved: Collection[Candidate] | None = None) -> FileReport:
     """Check one changed path, including whether it was added, deleted or changed type."""
     if change.old_mode is None:
@@ -120,7 +98,7 @@ def verify_change(change: Change, approved: Collection[Candidate] | None = None)
         problem = "this is not a regular file"
     elif change.new_mode is None:
         return _whole_file(change, approved)
-    elif not change.path.endswith((".py", ".pyi")):
+    elif not change.path.endswith(_PYTHON):
         problem = "this is not a Python file, so it can only be deleted as a whole"
     else:
         return verify_file(change.path, change.before, change.after, approved)
@@ -157,41 +135,47 @@ def verify_file(
         }
     try:
         if _encoding(before) != _encoding(after):
-            raise _Rejected("the file encoding changed")
+            raise Rejected("the file encoding changed")
         if after.startswith(b"#!") and not before.startswith(b"#!"):
-            raise _Rejected("a comment would move to the top and become a shebang")
+            raise Rejected("a comment would move to the top and become a shebang")
         old, new = _parse(before, "original"), _parse(after, "new")
         layout = _Layout(old, before)
         units = [u for u in _units(old, layout) if allowed is None or allowed.issuperset(u.keys)]
         lines_before, lines_after = before.splitlines(True), after.splitlines(True)
         try:
-            cuts = _explain(lines_before, lines_after, units, layout.blanks, {}, {})
-        except _Rejected:
+            cuts = explain(lines_before, lines_after, units, layout.blanks)
+        except Rejected:
             imports = _imports(old, layout, lines_before)
             if allowed is not None or not imports:
                 raise
             shorter = _imports(new, _Layout(new, after), lines_after)
-            cuts = _explain(lines_before, lines_after, units, layout.blanks, imports, shorter)
+            shorten = _shortener(imports, shorter)
+            cuts = explain(lines_before, lines_after, units, layout.blanks, shorten)
         _compare_meaning(old, new, cuts)
-    except _Rejected as error:
+    except Rejected as error:
         return FileReport(path, (str(error),))
     except RecursionError:
         return FileReport(path, ("the file is nested too deeply to check",))
-    added = sum(_new_lines(unit, lines_before, lines_after) for unit in cuts)
-    removed = len(lines_before) - len(lines_after) + added
-    return FileReport(path, (), tuple(u.label for u in cuts), removed, added)
+    return _report(path, before, after, cuts)
+
+
+def _report(path: str, before: bytes, after: bytes, cuts: Sequence[_Unit]) -> FileReport:
+    old, new = before.splitlines(True), after.splitlines(True)
+    added = sum(_new_lines(cut, old, new) for cut in cuts)
+    labels = tuple(cut.label for cut in cuts)
+    return FileReport(path, (), labels, len(old) - len(new) + added, added)
 
 
 def _encoding(data: bytes) -> str:
     try:
         return tokenize.detect_encoding(io.BytesIO(data).readline)[0]
     except SyntaxError as error:
-        raise _Rejected(f"the file encoding is not readable: {error}") from error
+        raise Rejected(f"the file encoding is not readable: {error}") from error
 
 
 def _parse(data: bytes, which: str) -> ast.Module:
     if b"\r" in data.replace(b"\r\n", b""):
-        raise _Rejected(f"the {which} file uses line endings that are not supported")
+        raise Rejected(f"the {which} file uses line endings that are not supported")
     try:
         data.decode(_encoding(data))  # some Python versions overlook bad text in comments
         with warnings.catch_warnings():
@@ -201,77 +185,7 @@ def _parse(data: bytes, which: str) -> ast.Module:
             return ast.parse(data)
     except (SyntaxError, ValueError, LookupError, MemoryError) as error:
         python = f"Python {sys.version_info.major}.{sys.version_info.minor}"
-        raise _Rejected(f"the {which} file does not parse with {python}: {error}") from error
-
-
-def _explain(
-    old: list[bytes],
-    new: list[bytes],
-    units: list[_Unit],
-    blanks: frozenset[int],
-    imports: dict[int, _Import],
-    shorter: dict[int, _Import],
-) -> list[_Unit]:
-    """Find units whose removal turns `old` into `new`, or reject.
-
-    Every old line is either copied exactly or skipped. Only whole units may be skipped, and blank
-    lines that touch one: after "cut" they may follow, and "skipping" has to end in a cut.
-    An import from `imports` may also turn into one from `shorter` that has fewer names.
-    """
-    begins: dict[int, list[_Unit]] = {}
-    for unit in units:
-        for start in unit.starts:
-            begins.setdefault(start, []).append(unit)
-
-    surplus = len(old) - len(new)
-    origin: dict[_Step, tuple[_Step, _Unit | None]] = {}
-    waiting: list[list[_Step]] = [[] for _ in range(len(old) + 1)]
-    first = _Step(0, 0, "copied")
-    waiting[0].append(first)
-    furthest = 0
-    names_read = 0
-
-    def reach(step: _Step, source: _Step, unit: _Unit | None) -> None:
-        if step.old - step.new <= surplus and step not in origin:
-            origin[step] = (source, unit)
-            waiting[step.old].append(step)
-            if len(origin) > _SEARCH_LIMIT:
-                raise _Rejected("the file repeats itself too much to check")
-
-    for i, line in enumerate(old):
-        for step in waiting[i]:
-            j = step.new
-            furthest = max(furthest, j)
-            if step.move != "skipping" and j < len(new) and line == new[j]:
-                reach(_Step(i + 1, j + 1, "copied"), step, None)
-            if i in blanks:
-                move: _Move = "cut" if step.move == "cut" else "skipping"
-                reach(_Step(i + 1, j, move), step, None)
-            for unit in begins.get(i, ()):
-                if unit.takes_blanks or step.move != "skipping":
-                    for stop in unit.stops:
-                        move_after: _Move = "cut" if unit.takes_blanks else "copied"
-                        reach(_Step(stop, j, move_after), step, unit)
-            if step.move != "skipping" and i in imports and j in shorter:
-                names_read += len(imports[i].node.names)
-                if names_read > _SEARCH_LIMIT * 5:
-                    raise _Rejected("the file repeats itself too much to check")
-                if found := _shortened(imports[i], shorter[j]):
-                    reach(_Step(found.stops[0], found.rewritten.stop, "copied"), step, found)
-
-    ends = [s for s in waiting[len(old)] if s.new == len(new) and s.move != "skipping"]
-    if not ends:
-        furthest = max([furthest, *(s.new for s in waiting[len(old)])])
-        place = min(furthest + 1, max(len(new), 1))
-        raise _Rejected(
-            f"something changed that is not a whole deletion, at or before line {place}"
-        )
-    cuts, step = [], ends[0]
-    while step != first:
-        step, cut = origin[step]
-        if cut is not None:
-            cuts.append(cut)
-    return cuts[::-1]
+        raise Rejected(f"the {which} file does not parse with {python}: {error}") from error
 
 
 def _imports(tree: ast.Module, layout: "_Layout", lines: list[bytes]) -> dict[int, _Import]:
@@ -287,6 +201,23 @@ def _imports(tree: ast.Module, layout: "_Layout", lines: list[bytes]) -> dict[in
             endings = tuple(lines[n][len(lines[n].rstrip(b"\r\n")) :] for n in place)
             found[place.start] = _Import(node, home, place, comments, endings)
     return found
+
+
+def _shortener(
+    imports: dict[int, _Import], shorter: dict[int, _Import]
+) -> Callable[[int, int], _Unit | None]:
+    names_read = 0
+
+    def shorten(old_line: int, new_line: int) -> _Unit | None:
+        nonlocal names_read
+        if old_line not in imports or new_line not in shorter:
+            return None
+        names_read += len(imports[old_line].node.names)
+        if names_read > SEARCH_LIMIT * 5:
+            raise Rejected("the file repeats itself too much to check")
+        return _shortened(imports[old_line], shorter[new_line])
+
+    return shorten
 
 
 def _shortened(old: _Import, new: _Import) -> _Unit | None:
@@ -456,7 +387,7 @@ class _Layout:
         try:
             tokens = list(tokenize.tokenize(io.BytesIO(data).readline))
         except (tokenize.TokenError, SyntaxError, ValueError) as error:
-            raise _Rejected(f"the file cannot be read as tokens: {error}") from error
+            raise Rejected(f"the file cannot be read as tokens: {error}") from error
         code = tree.body[1:] if ast.get_docstring(tree, clean=False) is not None else tree.body
         self.first_code = code[0].lineno if code else 0
         self.comment_column: dict[int, int] = {}
@@ -533,13 +464,13 @@ def _compare_meaning(old: ast.Module, new: ast.Module, cuts: list[_Unit]) -> Non
             if isinstance(value, list):
                 value[:] = [item for item in value if id(item) not in gone]
     if [ast.get_docstring(node, clean=False) for node in scopes] != docstrings:
-        raise _Rejected("a text that was not a docstring would become one")
+        raise Rejected("a text that was not a docstring would become one")
     try:
         same = ast.dump(old) == ast.dump(new)
     except ValueError as error:
-        raise _Rejected(f"the file holds a number that is too long to check: {error}") from error
+        raise Rejected(f"the file holds a number that is too long to check: {error}") from error
     if not same:
-        raise _Rejected("the code that is left does not mean the same as before")
+        raise Rejected("the code that is left does not mean the same as before")
     _check_names(old, cuts)
 
 
@@ -565,7 +496,7 @@ def _check_takeover(gone: _Binding, rest: list[_Binding]) -> None:
     for other in rest:
         same = gone.source and gone.source == other.source
         if other.line <= gone.line and not same:
-            raise _Rejected(
+            raise Rejected(
                 f"without {gone.name} at line {gone.line}, the one at line {other.line} "
                 f"would take its place"
             )
@@ -575,11 +506,11 @@ def _check_constant(name: str, bound: dict[str, list[_Binding]], left: ast.Modul
     """Constants are often settings, so here any other source of a value is a reason to stop."""
     everywhere = {n for node in ast.walk(left) if isinstance(node, ast.Global) for n in node.names}
     if name in bound or name in everywhere:
-        raise _Rejected(f"{name} would change its value, because the file also sets it elsewhere")
+        raise Rejected(f"{name} would change its value, because the file also sets it elsewhere")
     if "*" in bound:
-        raise _Rejected(f"{name} could get another value from the star import in this file")
+        raise Rejected(f"{name} could get another value from the star import in this file")
     if hasattr(builtins, name):
-        raise _Rejected(f"{name} would change its value to the one that is built into Python")
+        raise Rejected(f"{name} would change its value to the one that is built into Python")
 
 
 def _bindings(home: ast.AST) -> dict[str, list[_Binding]]:
