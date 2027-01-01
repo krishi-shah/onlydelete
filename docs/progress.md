@@ -72,7 +72,7 @@ The owner chose to make `onlydelete verify` the whole product, which is one of t
 
 | Step | Status | Evidence |
 | --- | --- | --- |
-| GitHub Action | Built, not yet tried on a real pull request | `action.yml` and `tests/integration/test_github_action.py`. A CI job runs it on Linux and Windows. |
+| GitHub Action | Met | `action.yml` and `tests/integration/test_github_action.py`. A CI job runs it on Linux and Windows. With the workflow from the README it passed [a clean pull request](https://github.com/krishi-shah/onlydelete/pull/1) and failed [one that hid an edit in an earlier commit](https://github.com/krishi-shah/onlydelete/pull/2). |
 | Accept the deletion of a whole file | Not started | |
 | Accept the removal of a constant | Not started | |
 
