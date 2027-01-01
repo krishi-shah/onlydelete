@@ -168,6 +168,7 @@ _SCRIPT_HOOKS = {
 _IMPORTED_FROM = re.compile(
     rb"""(?:\bfrom|\bimport|\brequire)\s*\(?\s*(?:/\*[^*]*\*/\s*)?["'`]([^"'`\n]+)["'`]"""
 )
+_MAY_IMPORT = re.compile(rb"\b(from|import|require|export)\b")
 _NAMESPACE = re.compile(
     rb"""(?:\*\s+as\s+\w+\s+from|\bexport\s*\*\s*from|\bimport\s*\(|\brequire\s*\()\s*(?:/\*[^*]*\*/\s*)?["'`]([^"'`\n]+)["'`]"""
 )
@@ -296,11 +297,22 @@ def imported_scripts(settings: Settings) -> tuple[set[str], set[str]]:
     for path, data in settings.contents.items():
         if is_test(path):  # a test may look at a file that a tool loads
             continue
-        for pattern, result in zip((_IMPORTED_FROM, _NAMESPACE), results, strict=True):
-            for match in pattern.finditer(data):
-                target = match[1].decode("utf-8", "replace")
+        for targets, result in zip(_written_imports(data), results, strict=True):
+            for target in targets:
                 result.update(_targets(path, target, by_end))
     return results
+
+
+@lru_cache(maxsize=50_000)
+def _written_imports(data: bytes) -> tuple[frozenset[str], frozenset[str]]:
+    """What a file imports, and what it imports as a whole."""
+    if not _MAY_IMPORT.search(data):
+        return frozenset(), frozenset()
+    one, whole = (
+        frozenset(match[1].decode("utf-8", "replace") for match in pattern.finditer(data))
+        for pattern in (_IMPORTED_FROM, _NAMESPACE)
+    )
+    return one, whole
 
 
 @lru_cache(maxsize=1)
@@ -448,8 +460,7 @@ def _rust(source: Source) -> Iterator[Found]:
     )
     for node in walk(source.root, _BODIES):
         kind = _RUST_TYPES.get(node.type)
-        name = _name(node)
-        if kind is None or name in ("main", "_") or _in_trait(node):
+        if kind is None or (name := _name(node)) in ("main", "_") or _in_trait(node):
             continue
         above = [n for n in _before(node) if n.type == "attribute_item"]
         plain = all(WORD.findall(n.text or b"")[0].decode() in _RUST_PLAIN for n in above)
@@ -470,10 +481,13 @@ def _rust(source: Source) -> Iterator[Found]:
 @lru_cache(maxsize=8)
 def _matches(settings: Settings, suffixes: tuple[str, ...], pattern: bytes) -> bool:
     return any(
-        re.search(pattern, data)
-        for path, data in settings.contents.items()
-        if path.endswith(suffixes)
+        _holds(pattern, data) for path, data in settings.contents.items() if path.endswith(suffixes)
     )
+
+
+@lru_cache(maxsize=100_000)
+def _holds(pattern: bytes, data: bytes) -> bool:
+    return re.search(pattern, data) is not None
 
 
 def _before(node: Node) -> Iterator[Node]:
@@ -574,7 +588,11 @@ _NOT_PRIVATE = {"override", "operator", "implicit", "explicit", "given", "extern
 
 
 def _members(rules: _Members) -> Callable[[Source], Iterator[Found]]:
+    marks = [word.encode() for word in rules.private]
+
     def find(source: Source) -> Iterator[Found]:
+        if not any(mark in source.data for mark in marks):
+            return
         dynamic = re.search(rules.dynamic, source.data)
         for node in walk(source.root, _BODIES):
             kind = rules.kinds.get(node.type)

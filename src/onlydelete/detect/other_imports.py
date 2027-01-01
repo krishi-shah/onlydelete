@@ -52,27 +52,37 @@ class Import:
 
 def unused_imports(source: Source) -> list[Import]:
     suffix = PurePosixPath(source.path).suffix
-    written = Counter(word.decode() for word in WORD.findall(source.data))
     if suffix in (".java", ".kt", ".php"):
-        return list(_compile_time(source, suffix, written))
-    if suffix in SCRIPT_SUFFIXES:
+        return list(_compile_time(source.data, source.root, suffix))
+    if suffix in SCRIPT_SUFFIXES and b"import" in source.data:
+        written = _written(source.data)
         return [found for node in source.root.children for found in _script(source, node, written)]
     return []
 
 
-def _compile_time(source: Source, suffix: str, written: Counter[str]) -> Iterator[Import]:
+# A cleanup looks at the same files several times, and most of them stay as they are.
+@lru_cache(maxsize=20_000)
+def _written(data: bytes) -> Counter[str]:
+    return Counter(word.decode() for word in WORD.findall(data))
+
+
+@lru_cache(maxsize=20_000)
+def _compile_time(data: bytes, root: Node, suffix: str) -> tuple[Import, ...]:
     """In these languages an import only makes a name shorter, so it never runs anything."""
-    if suffix == ".php":
-        written = Counter(w.lower() for w in written.elements())
-    for node in walk(source.root, {"class_body", "block", "compound_statement"}):
-        if node.type not in ("import_declaration", "import", "namespace_use_declaration"):
-            continue
+    kinds = ("import_declaration", "import", "namespace_use_declaration")
+    nodes = [node for node in root.children if node.type in kinds]
+    if not nodes:
+        return ()
+    words = WORD.findall(data.lower() if suffix == ".php" else data)
+    written = Counter(word.decode() for word in words)
+    found = []
+    for node in nodes:
         shown = re.fullmatch(
             r"(?:import|use)\s+(?:static\s+|function\s+|const\s+)?[\w.\\]*?(\w+)"
             r"(?:\s+as\s+(\w+))?\s*;?",
             text(node).strip(),
         )
-        lines = whole_lines(source, node)
+        lines = whole_lines(data, node)
         if shown is None or lines is None:
             continue
         name = shown[2] or shown[1]
@@ -81,7 +91,8 @@ def _compile_time(source: Source, suffix: str, written: Counter[str]) -> Iterato
         key = name.lower() if suffix == ".php" else name
         inside = [w.lower() if suffix == ".php" else w for w in re.findall(r"\w+", text(node))]
         if written[key] == inside.count(key):
-            yield Import(name, lines[0], lines)
+            found.append(Import(name, lines[0], lines))
+    return tuple(found)
 
 
 def _script(source: Source, node: Node, written: Counter[str]) -> Iterator[Import]:
@@ -102,7 +113,7 @@ def _script(source: Source, node: Node, written: Counter[str]) -> Iterator[Impor
     if not unused:
         return
     if len(unused) == len(bound):
-        lines = whole_lines(source, node)
+        lines = whole_lines(source.data, node)
         if lines and _can_go(source, node):
             for part, name in unused:
                 yield Import(name, int(part.start_point.row) + 1, lines)
@@ -146,8 +157,7 @@ def _one_name(source: Source, part: Node, name: str) -> Import:
     return Import(name, line, piece=(before.start() if before else start, end))
 
 
-def whole_lines(source: Source, node: Node) -> tuple[int, int] | None:
-    data = source.data
+def whole_lines(data: bytes, node: Node) -> tuple[int, int] | None:
     left = data[data.rfind(b"\n", 0, node.start_byte) + 1 : node.start_byte]
     newline = data.find(b"\n", node.end_byte)
     right = data[node.end_byte : newline if newline >= 0 else len(data)].strip()
@@ -245,7 +255,7 @@ def go_leftovers(source: Source, blocks: Sequence[tuple[int, int]]) -> list[tupl
         if leaving and len(leaving) == len(specs):
             leaving = [declaration]
         for node in leaving:
-            lines = whole_lines(source, node)
+            lines = whole_lines(source.data, node)
             if lines is None and b"//" not in (node.text or b""):
                 return None
             found.append(lines or (int(node.start_point.row) + 1, int(node.end_point.row) + 1))

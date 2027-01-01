@@ -70,7 +70,8 @@ class Gates:
             if module.is_test:
                 for refs in (module.refs, *(u.refs for u in module.units)):
                     self.test_refs.update(dict.fromkeys(refs, module.path))
-        self.handed_over = {name for m in project.modules for name in m.handed_over}
+        handed_over = {name for m in project.modules for name in m.handed_over}
+        self.handed_over = sorted(handed_over & self.classes.keys())
         self.watches_subclasses = any(
             "__subclasses__" in refs
             for module in project.modules
@@ -103,7 +104,8 @@ class Gates:
     def _text(self, unit: Unit, dead: Collection[Unit]) -> str | None:
         for mention in self.project.mentions.get(unit.name, []):
             if not _inside(mention, dead):
-                return f"the name also appears in {mention.path}, line {mention.line}"
+                line = self.project.line_of(unit.name, mention)
+                return f"the name also appears in {mention.path}, line {line}"
         for template in self.project.templates:
             if template.fullmatch(unit.name):
                 return "a string built at run time could spell this name"
@@ -166,7 +168,7 @@ class Gates:
         for ancestor in family[1:]:
             if any(child.name == unit.name for child in ancestor.children):
                 return f"it overrides a method of {ancestor.name}"
-        for name in self.handed_over & self.classes.keys():
+        for name in self.handed_over:
             for other in self.classes[name]:
                 if owner in self._family(other)[0]:
                     return f"{name} is handed to other code, which may call its methods"

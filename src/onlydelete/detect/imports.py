@@ -3,6 +3,7 @@
 import ast
 import re
 import sys
+from collections import Counter
 
 from onlydelete.detect.files import Files
 from onlydelete.detect.project import WORD, Module, Project
@@ -34,7 +35,7 @@ def _in_module(module: Module, own: set[str], files: Files) -> list[Candidate]:
         if isinstance(node, ast.Import | ast.ImportFrom):
             for alias in node.names:
                 statements[alias.lineno] = node
-    words = WORD.findall(module.source.decode("utf-8", "replace"))
+    words = Counter(WORD.findall(module.source.decode("utf-8", "replace")))
     lines = module.source.splitlines()
     unused: dict[int, list[Candidate]] = {}
     for candidate in candidates_in(module.path, module.source):
@@ -45,7 +46,7 @@ def _in_module(module: Module, own: set[str], files: Files) -> list[Candidate]:
         written = sum(name in (a.asname, a.name) for a in statement.names)
         around = b"\n".join(lines[statement.lineno - 1 : statement.end_lineno])
         if (
-            words.count(name) == written == 1
+            words[name] == written == 1
             and not _SIGNS_OF_PURPOSE.search(around)
             and not _taken_from_here(module, name, files)
         ):

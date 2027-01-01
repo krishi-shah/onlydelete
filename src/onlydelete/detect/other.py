@@ -9,6 +9,7 @@ import fnmatch
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import PurePosixPath
 
 from tree_sitter import Node
@@ -85,15 +86,17 @@ class Result:
     kept: list[Kept] = field(default_factory=list)
 
 
-def clean_others(files: Files, config: Config) -> Result:
-    """Work out one round of removals."""
+def clean_others(files: Files, config: Config, index: "Index | None" = None) -> Result:
+    """Work out one round of removals. The same index makes the next round faster."""
+    index = index or Index()
     settings = Settings(config.app, files.contents)
     sources = dict(_read(files, config, settings))
     refused: dict[str, str] = {}  # files that have to stay as they are, and the reason
+    by_path = {path: list(_units(*source, refused, config)) for path, source in sources.items()}
     while True:
-        known = len(refused)
-        units = [unit for s, lang in sources.values() for unit in _units(s, lang, refused, config)]
-        uses = _uses(files.contents, units)
+        known = set(refused)
+        units = [unit for found in by_path.values() for unit in found]
+        uses = index.uses(files.contents, units)
         dead = _dead(units, uses)
         result = Result()
         for path, (source, language) in sources.items():
@@ -110,7 +113,9 @@ def clean_others(files: Files, config: Config) -> Result:
                 Removal(path, unit.found.kind, unit.found.name, unit.line) for unit in mine
             ]
             result.removed += [Removal(path, "import", i.name, i.line) for i in imports]
-        if len(refused) == known:
+        for path in refused.keys() - known:
+            by_path[path] = list(_units(*sources[path], refused, config))
+        if len(refused) == len(known):
             covered = _Covered(set(dead))
             result.kept = [
                 Kept(u.source.path, u.found.kind, u.found.name, u.line, u.doubt)
@@ -218,21 +223,49 @@ def _own_lines(source: Source, first: Node, last: Node) -> tuple[int, int] | Non
 Uses = dict[bytes, list[tuple[str, int]]]
 
 
-def _uses(contents: Mapping[str, bytes], units: list[_Unit]) -> Uses:
-    """Every place where one of the names is written. Each name is there as it is and in small."""
-    names = {unit.found.word for unit in units}
-    small = {u.found.word.lower() for u in units if u.language.ignores_case}
-    uses: Uses = {}
-    for path, data in contents.items():
-        if not small and names.isdisjoint(words_in(data)):
-            continue
+class Index:
+    """Finds every place where the name of a unit is written.
+
+    It remembers that for each file. A round only takes names away, and most files stay as they
+    are, so there is little to read again.
+    """
+
+    def __init__(self) -> None:
+        self._names: set[bytes] = set()
+        self._small: set[bytes] = set()  # the names in languages that ignore case
+        self._found: dict[bytes, dict[bytes, list[int]]] = {}  # by the content of a file
+
+    def uses(self, contents: Mapping[str, bytes], units: list[_Unit]) -> Uses:
+        """Each name is there as it is. Those in small letters are there after a zero byte."""
+        names = {unit.found.word for unit in units}
+        small = {u.found.word.lower() for u in units if u.language.ignores_case}
+        if not (names <= self._names and small <= self._small):
+            self._names, self._small, self._found = names, small, {}
+        uses: Uses = {}
+        for path, data in contents.items():
+            if data not in self._found:
+                self._found[data] = self._read(data)
+            for word, places in self._found[data].items():
+                uses.setdefault(word, []).extend((path, place) for place in places)
+        return uses
+
+    def _read(self, data: bytes) -> dict[bytes, list[int]]:
+        found: dict[bytes, list[int]] = {}
+        exact = not self._names.isdisjoint(words_in(data))
+        if not exact and self._small.isdisjoint(_small_words_in(data) if self._small else ()):
+            return found
         for match in WORD.finditer(data):
             word = match[0]
-            if word in names:
-                uses.setdefault(word, []).append((path, match.start()))
-            if small and (low := word.lower()) in small:
-                uses.setdefault(b"\0" + low, []).append((path, match.start()))
-    return uses
+            if word in self._names:
+                found.setdefault(word, []).append(match.start())
+            if self._small and (low := word.lower()) in self._small:
+                found.setdefault(b"\0" + low, []).append(match.start())
+        return found
+
+
+@lru_cache(maxsize=50_000)
+def _small_words_in(data: bytes) -> frozenset[bytes]:
+    return frozenset(word.lower() for word in words_in(data))
 
 
 def _dead(units: list[_Unit], uses: Uses) -> list[_Unit]:

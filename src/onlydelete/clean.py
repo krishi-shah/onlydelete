@@ -10,7 +10,7 @@ from onlydelete.detect.files import Files, may_be_cleaned
 from onlydelete.detect.graph import scan_project
 from onlydelete.detect.imports import unused_imports
 from onlydelete.detect.languages import UNKNOWN
-from onlydelete.detect.other import clean_others
+from onlydelete.detect.other import Index, clean_others
 from onlydelete.detect.project import read_project
 from onlydelete.engine import delete
 from onlydelete.models import Candidate, Kind
@@ -59,6 +59,7 @@ class _Work:
     def __init__(self, files: Files) -> None:
         self.files = files
         self.plan = Plan(files.contents, dict(files.contents))
+        self.index = Index()
         self._numbers: dict[str, list[int]] = {}
 
     def line(self, path: str, line: int) -> int:
@@ -132,7 +133,7 @@ def _python_round(work: _Work, config: Config, kept: list[Item]) -> list[Item]:
 
 
 def _other_round(work: _Work, config: Config, kept: list[Item]) -> list[Item]:
-    result = clean_others(work.current(), config)
+    result = clean_others(work.current(), config, work.index)
     kept += [Item(k.path, work.line(k.path, k.line), k.kind, k.name, k.reason) for k in result.kept]
     deleted = [Item(r.path, work.line(r.path, r.line), r.kind, r.name) for r in result.removed]
     for path, edit in result.edits.items():

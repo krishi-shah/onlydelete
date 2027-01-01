@@ -5,9 +5,9 @@ import builtins
 import io
 import re
 import tokenize
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cached_property, lru_cache
 
 from onlydelete.config import Config
 from onlydelete.detect.files import Files, is_test, may_be_cleaned
@@ -62,6 +62,38 @@ class Module:
     dynamic: bool = False  # any name may be looked up at run time
     dynamic_methods: bool = False  # names on objects may be looked up at run time
     imported: bool = False  # some file in the project imports it
+    _mentions: dict[str, list["Mention"]] = field(default_factory=dict)
+    _searched: frozenset[str] = frozenset()
+
+    @cached_property
+    def nodes(self) -> tuple[ast.AST, ...]:
+        """Every node of the tree. Parents come before their children."""
+        return tuple(ast.walk(self.tree))
+
+    def start_again(self) -> None:
+        """Forget what other files had to say about this one."""
+        self.dynamic = self.dynamic_methods = self.imported = False
+        self.handed_over = set()
+
+    def mentions(self, names: frozenset[str]) -> dict[str, list["Mention"]]:
+        """Where these names are written. A later round asks for fewer names, never for new ones."""
+        if not names <= self._searched:
+            self._searched, self._mentions = names, {}
+            if not names.isdisjoint(_words_in(self.source)):
+                _record_mentions(self, names, self._mentions)
+        return self._mentions
+
+    @cached_property
+    def templates(self) -> tuple[re.Pattern[str], ...]:
+        return tuple(_templates(self.nodes))
+
+    @cached_property
+    def hands_over(self) -> frozenset[str]:
+        return frozenset(_handed_over(self.nodes))
+
+    @cached_property
+    def facts(self) -> "_Facts":
+        return _read_facts(self)
 
     @property
     def dotted(self) -> str:
@@ -70,10 +102,13 @@ class Module:
 
 @dataclass(frozen=True)
 class Mention:
-    """A place where a name is written. `unit` is the innermost unit around it, if any."""
+    """A place where a name is written. `unit` is the innermost unit around it, if any.
+
+    A file in another language has one of these for each name, without the line.
+    """
 
     path: str
-    line: int
+    line: int | None
     unit: Unit | None
 
 
@@ -83,6 +118,13 @@ class Project:
     modules: list[Module]
     mentions: dict[str, list[Mention]]
     templates: list[re.Pattern[str]]
+    texts: dict[str, bytes]  # the files that are not Python
+
+    def line_of(self, name: str, mention: Mention) -> int:
+        if mention.line is not None:
+            return mention.line
+        lines = self.texts[mention.path].decode("utf-8", "replace").splitlines()
+        return next(n for n, x in enumerate(lines, 1) if name in x and name in WORD.findall(x))
 
     @property
     def units(self) -> Iterator[Unit]:
@@ -92,28 +134,27 @@ class Project:
 
 def read_project(files: Files, config: Config) -> Project:
     modules: list[Module] = []
-    texts: list[tuple[str, bytes]] = []
+    texts: dict[str, bytes] = {}
     for path, data in files.contents.items():
         found = definitions_in(path, data) if path.endswith(".py") else None
         if found is None:
-            texts.append((path, data))
+            texts[path] = data
         else:
-            module = _module(path, data, *found, config)
-            module.offered = module.offered and path in files.editable
+            module = _module(path, data, config)
+            module.start_again()
+            module.offered = path in files.editable and may_be_cleaned(path, data, config)
             modules.append(module)
 
-    names = {unit.name for module in modules for unit in module.units}
-    project = Project(config, modules, {}, [])
-    for path, data in texts:
-        if names.isdisjoint(_words_in(data)):
-            continue
-        for number, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
-            for word in names.intersection(WORD.findall(line)):
-                project.mentions.setdefault(word, []).append(Mention(path, number, None))
+    names = frozenset(unit.name for module in modules for unit in module.units)
+    project = Project(config, modules, {}, [], texts)
+    for path, data in texts.items():
+        for word in names & _words_in(data):
+            project.mentions.setdefault(word, []).append(Mention(path, None, None))
     for module in modules:
-        _record_mentions(module, names, project.mentions)
-        project.templates.extend(_all_templates(module.tree))
-        for name in _all_handed_over(module.tree):
+        for word, mentions in module.mentions(names).items():
+            project.mentions.setdefault(word, []).extend(mentions)
+        project.templates.extend(module.templates)
+        for name in module.hands_over:
             module.handed_over |= {name, module.imports.get(name, "").rpartition(":")[2]}
     _mark_dynamic(modules)
     return project
@@ -124,13 +165,12 @@ def _words_in(data: bytes) -> frozenset[str]:
     return frozenset(WORD.findall(data.decode("utf-8", "replace")))
 
 
-def _module(
-    path: str,
-    source: bytes,
-    tree: ast.Module,
-    found: list[tuple[Candidate, ast.stmt]],
-    config: Config,
-) -> Module:
+# A cleanup looks at the same files several times, and most of them stay as they are.
+@lru_cache(maxsize=10_000)
+def _module(path: str, source: bytes, config: Config) -> Module:
+    read = definitions_in(path, source)
+    assert read is not None
+    tree, found = read
     module = Module(path, source, tree, is_test(path), may_be_cleaned(path, source, config))
     by_node: dict[ast.AST, Unit] = {}
     for candidate, stmt in found:
@@ -178,7 +218,9 @@ def _record_node(node: ast.AST, module: Module, refs: set[str]) -> None:
             }
 
 
-def _record_mentions(module: Module, names: set[str], mentions: dict[str, list[Mention]]) -> None:
+def _record_mentions(
+    module: Module, names: frozenset[str], mentions: dict[str, list[Mention]]
+) -> None:
     """Record every word in code, strings and comments, except the name in a definition itself."""
     total = len(module.source.splitlines()) + 2
     owner: list[Unit | None] = [None] * (total + 1)
@@ -210,25 +252,14 @@ def _record_mentions(module: Module, names: set[str], mentions: dict[str, list[M
                 mentions.setdefault(word, []).append(Mention(module.path, number, owner[number]))
 
 
-# A cleanup looks at the same files several times, and most of them stay as they are.
-@lru_cache(maxsize=10_000)
-def _all_handed_over(tree: ast.Module) -> frozenset[str]:
-    return frozenset(_handed_over(tree))
-
-
-@lru_cache(maxsize=10_000)
-def _all_templates(tree: ast.Module) -> tuple[re.Pattern[str], ...]:
-    return tuple(_templates(tree))
-
-
-def _handed_over(tree: ast.Module) -> Iterator[str]:
+def _handed_over(nodes: Iterable[ast.AST]) -> Iterator[str]:
     """Find names whose value, or whose new instance, goes somewhere else.
 
     In `register(Thing)` and `run(Thing())` the receiver can call any method of the class, and the
     name of that method is then written only in the library that has the receiver.
     """
     followed: set[int] = set()
-    for node in ast.walk(tree):  # parents come before their children
+    for node in nodes:  # parents come before their children
         if isinstance(node, ast.Call):
             followed.add(id(node.func))
             if isinstance(node.func, ast.Name) and hasattr(builtins, node.func.id):
@@ -265,9 +296,9 @@ def _last(node: ast.expr) -> str:
     return node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "")
 
 
-def _templates(tree: ast.Module) -> Iterator[re.Pattern[str]]:
+def _templates(nodes: Iterable[ast.AST]) -> Iterator[re.Pattern[str]]:
     """Find strings that are put together at run time and could spell a name."""
-    for node in ast.walk(tree):
+    for node in nodes:
         parts: list[str | None] = []
         if isinstance(node, ast.JoinedStr):
             parts = [_text(value) for value in node.values]
@@ -317,51 +348,76 @@ def _mark_dynamic(modules: list[Module]) -> None:
     for module in modules:
         by_stem.setdefault(module.dotted.rpartition(".")[2], []).append(module)
     for module in modules:
-        written_down = set()
-        for node in ast.walk(module.tree):
-            if isinstance(node, ast.Attribute) and node.attr != "__dict__":
+        facts = module.facts
+        module.dynamic |= facts.dynamic
+        module.dynamic_methods |= facts.dynamic_methods
+        # A test may look at a file that a tool loads, so its imports do not count.
+        for dotted in () if module.is_test else facts.imported:
+            for other in by_stem.get(dotted.rpartition(".")[2], []):
+                if not other.imported and dotted in _ways_to_import(other, packages):
+                    other.imported = True
+        for name in facts.values:
+            origin = re.split(r"[.:]", module.imports.get(name, ""))[-1]
+            for other in by_stem.get(origin, []):
+                if other.path != module.path:
+                    other.dynamic = True
+
+
+@dataclass(frozen=True)
+class _Facts:
+    """What one file says about others and about itself."""
+
+    imported: frozenset[str]
+    values: frozenset[str]  # names that are used for more than `name.something`
+    dynamic: bool
+    dynamic_methods: bool
+
+
+def _read_facts(module: Module) -> _Facts:
+    imported: set[str] = set()
+    values: set[str] = set()
+    written_down: set[int] = set()
+    dynamic = dynamic_methods = False
+    for node in module.nodes:  # parents come before their children
+        if isinstance(node, ast.Attribute):
+            if node.attr == "__dict__":
+                dynamic_methods = True
+            else:
                 written_down.add(id(node.value))  # in `module.name` the name is there to see
-            # A test may look at a file that a tool loads, so its imports do not count.
-            for dotted in () if module.is_test else _imported_names(node, module):
-                for other in by_stem.get(dotted.rpartition(".")[2], []):
-                    if dotted in _ways_to_import(other, packages):
-                        other.imported = True
-        for node in ast.walk(module.tree):
-            if isinstance(node, ast.Name) and id(node) not in written_down:
-                origin = re.split(r"[.:]", module.imports.get(node.id, ""))[-1]
-                for other in by_stem.get(origin, []):
-                    if other.path != module.path:
-                        other.dynamic = True
-            elif isinstance(node, ast.Attribute):
-                if node.attr == "__dict__":
-                    module.dynamic_methods = True
-                elif ast.unparse(node) == "sys.modules":
-                    module.dynamic = True
-            elif isinstance(node, ast.Call):
-                _mark_call(node, module)
+            owner = node.value
+            if node.attr == "modules" and isinstance(owner, ast.Name) and owner.id == "sys":
+                dynamic = True
+        elif isinstance(node, ast.Name):
+            if id(node) not in written_down:
+                values.add(node.id)
+        elif isinstance(node, ast.Call):
+            any_name, any_method = _looks_up(node)
+            dynamic |= any_name
+            dynamic_methods |= any_method
+        elif isinstance(node, ast.Import | ast.ImportFrom):
+            imported.update(_imported_names(node, module.path))
+    return _Facts(frozenset(imported), frozenset(values), dynamic, dynamic_methods)
 
 
-def _mark_call(node: ast.Call, module: Module) -> None:
-    func = node.func
-    called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+def _looks_up(node: ast.Call) -> tuple[bool, bool]:
+    """Whether a call can reach any name of its module, or any name of an object."""
+    called = _last(node.func)
     if called in _MODULE_LOOKUPS or (called in ("vars", "dir") and not node.args):
-        module.dynamic = True
-    elif called in _OBJECT_LOOKUPS:
+        return True, False
+    if called in _OBJECT_LOOKUPS:
         fixed_name = "attr" in called and len(node.args) > 1 and _text(node.args[1]) is not None
-        if not fixed_name:
-            module.dynamic_methods = True
+        return False, not fixed_name
+    return False, False
 
 
-def _imported_names(node: ast.AST, module: Module) -> Iterator[str]:
+def _imported_names(node: ast.Import | ast.ImportFrom, path: str) -> Iterator[str]:
     """Yield the full name of every module that this may import, and of the packages around it."""
     if isinstance(node, ast.Import):
         found = [alias.name for alias in node.names]
-    elif isinstance(node, ast.ImportFrom):
-        home = module.path.split("/")[: -node.level] if node.level else []
+    else:
+        home = path.split("/")[: -node.level] if node.level else []
         origin = ".".join([*home, *filter(None, [node.module])])
         found = [origin, *(f"{origin}.{alias.name}".lstrip(".") for alias in node.names)]
-    else:
-        return
     for name in found:
         while name:
             yield name
