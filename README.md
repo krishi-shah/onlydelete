@@ -17,6 +17,8 @@ Run it on your own machine or as a GitHub Action. It does not matter whether a p
   <img src="docs/assets/demo.gif" alt="Animated demo in two parts. First, a cleanup deletes an unused function and onlydelete passes it. Then another cleanup deletes the same function but also changes return user.is_admin to return True, and onlydelete rejects it." width="100%">
 </p>
 
+We tried it on 44 merged pull requests from different projects that say they remove unused or dead code. Only Delete could prove it for 14 of them. The other 30 also edited code, removed single lines inside a function, or changed files that are not Python. For those, it names the files that need a closer look.
+
 ## Quick start
 
 Install it once. You need git and [uv](https://docs.astral.sh/uv/).
@@ -88,7 +90,7 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: krishi-shah/onlydelete@v0.3.0
+      - uses: krishi-shah/onlydelete@v0.4.0
 ```
 
 The list of removed names appears in the summary of the run. For other events, set the inputs `base` and `head`. If the checkout is not in the workspace folder, set `path`.
@@ -98,7 +100,7 @@ Keep it in a job of its own, so that no code from the pull request runs before i
 ## How it works
 
 1. It reads both versions of every changed file. It never runs your code, and it never changes your files.
-2. It looks for a way to turn the old file into the new one by copying lines byte for byte and skipping whole units. If there is none, the change is rejected. A deleted file counts as one whole unit.
+2. It looks for a way to turn the old file into the new one by copying lines byte for byte and skipping whole units. If there is none, the change is rejected. A deleted file counts as one whole unit. An import line may be written again, but only with fewer names.
 3. It compares the syntax trees and docstrings, so the code that is left must still mean the same.
 4. It checks that a removed name does not fall back to an earlier definition in the same file.
 
@@ -113,11 +115,12 @@ TIMEOUT = 60
 
 ## Limits
 
-* It does **not** tell you whether the deleted code was unused. Deleting a live security check, a setting or a test file passes too, so read the list of removed names. Static analysis and tests cannot prove that for Python, because reflection, plugins and outside callers can always exist.
+* It does **not** tell you whether the deleted code was unused. Deleting a live security check, a setting, a test or a license passes too, so read the list of removed names. Static analysis and tests cannot prove that for Python, because reflection, plugins and outside callers can always exist.
 * It looks at one file at a time. A removed name can still get a value from elsewhere, for example a method from a base class, or a function from a star import.
 * A constant is one name at the top level of a file that gets plain data, such as `LIMIT = 60 * 60`. Anything that calls a function or reads another name is rejected, and so are class attributes and names such as `__all__`.
-* It rejects some changes that may be fine but that it cannot prove, such as removing one name from a shared import line, or any constant in a file with a star import.
-* It checks Python files only. A change to any other file is rejected.
+* It rejects some changes that may be fine but that it cannot prove, such as any constant in a file with a star import.
+* It reads Python only. Any other file can be deleted as a whole, but a change inside it is rejected.
+* It reads code with the Python version that it runs on. If your code uses newer syntax, install it with a newer Python: `uv tool install --python 3.14 ...`
 
 ## Scope
 
