@@ -4,6 +4,7 @@ import codecs
 import fnmatch
 import re
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -28,6 +29,7 @@ ON_PURPOSE = re.compile(
     rb"|side.?effect|deprecated|keep this|do not (remove|delete)|don't (remove|delete)",
     re.IGNORECASE,
 )
+_READERS = 16
 _UTF16 = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
 
 
@@ -44,21 +46,33 @@ def load_files(root: Path, names: Iterable[str], editable: Iterable[str]) -> Fil
     contents: dict[str, bytes] = {}
     unsearched: list[str] = []
     converted = set()
-    for name in names:
-        full = root / name
-        if full.is_symlink() or not full.is_file():
-            continue
-        try:
-            data = full.read_bytes()
-        except OSError:
-            unsearched.append(name)
-            continue
-        if data.startswith(_UTF16):
-            data = data.decode("utf-16", "replace").encode()
-            converted.add(name)
-        if b"\0" not in data[:8192]:
-            contents[name] = data
+    names = list(names)
+    with ThreadPoolExecutor(_READERS) as readers:  # a virus scanner can make each file slow
+        found = readers.map(lambda name: _load(root / name), names)
+        for name, data in zip(names, found, strict=True):
+            if isinstance(data, OSError):
+                unsearched.append(name)
+                continue
+            if data is not None and data.startswith(_UTF16):
+                data = data.decode("utf-16", "replace").encode()
+                converted.add(name)
+            if data is not None and b"\0" not in data[:8192]:
+                contents[name] = data
     return Files(contents, frozenset(editable) - converted, unsearched)
+
+
+def _load(path: Path) -> bytes | OSError | None:
+    """The content of a file, or None if it is not a text file."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        with path.open("rb") as file:
+            start = file.read(8192)
+            if b"\0" in start and not start.startswith(_UTF16):
+                return None
+            return start + file.read()
+    except OSError as error:
+        return error
 
 
 def is_test(path: str) -> bool:
