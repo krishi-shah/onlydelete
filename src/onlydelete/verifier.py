@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 
 from onlydelete.explain import SEARCH_LIMIT, Rejected, RemovedUnit, explain
 from onlydelete.models import Candidate
+from onlydelete.verify_other import Cut, is_supported, verify_other
 
 _PYTHON = (".py", ".pyi")
 _REGULAR_FILES = {"100644", "100755"}
@@ -98,8 +99,8 @@ def verify_change(change: Change, approved: Collection[Candidate] | None = None)
         problem = "this is not a regular file"
     elif change.new_mode is None:
         return _whole_file(change, approved)
-    elif not change.path.endswith(_PYTHON):
-        problem = "this is not a Python file, so it can only be deleted as a whole"
+    elif not change.path.endswith(_PYTHON) and not is_supported(change.path):
+        problem = "this kind of file can only be deleted as a whole"
     else:
         return verify_file(change.path, change.before, change.after, approved)
     return FileReport(change.path, (problem,))
@@ -125,6 +126,10 @@ def verify_file(
     """
     if before == after:
         return FileReport(path)
+    if is_supported(path):
+        if approved is not None:
+            return FileReport(path, ("only Python files can be checked against a list",))
+        return _other_file(path, before, after)
     allowed = None
     if approved is not None:
         digest = hashlib.sha256(before).hexdigest()
@@ -159,7 +164,15 @@ def verify_file(
     return _report(path, before, after, cuts)
 
 
-def _report(path: str, before: bytes, after: bytes, cuts: Sequence[_Unit]) -> FileReport:
+def _other_file(path: str, before: bytes, after: bytes) -> FileReport:
+    try:
+        cuts = verify_other(path, before, after)
+    except Rejected as error:
+        return FileReport(path, (str(error),))
+    return _report(path, before, after, cuts)
+
+
+def _report(path: str, before: bytes, after: bytes, cuts: Sequence[_Unit | Cut]) -> FileReport:
     old, new = before.splitlines(True), after.splitlines(True)
     added = sum(_new_lines(cut, old, new) for cut in cuts)
     labels = tuple(cut.label for cut in cuts)
@@ -257,7 +270,7 @@ def _shortened(old: _Import, new: _Import) -> _Unit | None:
     )
 
 
-def _new_lines(unit: _Unit, old: list[bytes], new: list[bytes]) -> int:
+def _new_lines(unit: _Unit | Cut, old: list[bytes], new: list[bytes]) -> int:
     """Count the lines of a shortened import that the old one did not have."""
     if not unit.rewritten:
         return 0

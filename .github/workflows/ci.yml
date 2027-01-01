@@ -68,9 +68,11 @@ jobs:
           git config user.name demo
           git config user.email demo@example.com
           printf 'def f():\n    pass\n\n\nx = 1\n' > m.py
-          git add m.py
+          printf 'function f() {}\nx();\n' > a.ts
+          git add m.py a.ts
           git commit -qm start
           printf 'x = 1\n' > m.py
+          printf 'x();\n' > a.ts
           git commit -qam clean
           printf 'x = 2\n' > m.py
           git commit -qam edited

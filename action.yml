@@ -1,5 +1,5 @@
 name: Only Delete
-description: Check that a pull request only deletes whole Python files, functions, classes, methods, imports or constants.
+description: Check that a pull request only deletes whole files, functions, classes, methods, imports or constants.
 branding:
   icon: scissors
   color: red

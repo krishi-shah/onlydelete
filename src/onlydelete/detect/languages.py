@@ -5,17 +5,16 @@ anything still use it? When the language or its usual frameworks allow that, the
 `doubt`, and the thing stays.
 """
 
-import importlib
 import re
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from functools import cache, lru_cache
+from functools import lru_cache
 from pathlib import PurePosixPath
 
-from tree_sitter import Language as Grammar
-from tree_sitter import Node, Parser
+from tree_sitter import Node
 
+from onlydelete import grammars
 from onlydelete.detect.files import ON_PURPOSE, is_test
 from onlydelete.models import Kind
 
@@ -87,18 +86,12 @@ class Language:
 # A cleanup looks at the same files several times, and most of them stay as they are.
 @lru_cache(maxsize=20_000)
 def _parse(module: str, loader: str, data: bytes) -> Node:
-    return _parser(module, loader).parse(data).root_node
+    return grammars.parse(module, loader, data)
 
 
 @lru_cache(maxsize=50_000)
 def words_in(data: bytes) -> frozenset[bytes]:
     return frozenset(WORD.findall(data))
-
-
-@cache
-def _parser(module: str, loader: str) -> Parser:
-    grammar = importlib.import_module(module)
-    return Parser(Grammar(getattr(grammar, loader)()))
 
 
 def language_of(path: str) -> Language | None:
