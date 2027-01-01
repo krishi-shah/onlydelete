@@ -35,7 +35,7 @@ include = ["src", "tests", "README.md", "LICENSE"]
 testpaths = ["tests"]
 addopts = "--strict-markers --strict-config"
 # Sample projects are run by our tests, never collected as our tests.
-norecursedirs = ["fixtures"]
+norecursedirs = ["fixtures", ".*", "build", "dist"]
 
 [tool.ruff]
 line-length = 100
