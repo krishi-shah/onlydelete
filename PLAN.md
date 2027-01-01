@@ -238,7 +238,7 @@ Keep the symbol if any of these is true:
 * It is listed in `__all__`, exported from `__init__.py`, or named in an entry point.
 * It has a decorator that is not on a small safe list: `staticmethod`, `classmethod`, `property`, `functools.cache`, `functools.lru_cache`, `functools.wraps`, `contextlib.contextmanager`.
 * It is a dunder method, overrides a base class method, or belongs to a class with an unresolved outside base class.
-* It matches a framework pattern, such as Django models and migrations, pytest hooks and fixtures, Celery tasks, Click commands, or Pydantic validators.
+* It matches a framework pattern, such as PyInstaller hooks, Django models and migrations, pytest hooks and fixtures, Celery tasks, Click commands, or Pydantic validators.
 * Its module uses `getattr` with a dynamic name, `globals()`, `importlib`, `eval` or `exec`.
 * The project is a library and the name is public. Library mode is on by default when the project has a build backend and no `app = true` setting. Many applications have a build backend, so the report says when library mode is the only reason something was kept.
 
@@ -277,7 +277,7 @@ In the run worktree:
 2. Compile every Python file.
 3. Import every module that imported successfully at baseline.
 4. If the project configures mypy or pyright, compare errors and allow no new ones.
-5. Collected test IDs must match the baseline exactly.
+5. Collected test IDs must match the baseline exactly. A dead function whose docstring is collected as a doctest therefore fails this check. Keep it and report the reason.
 6. The full suite must pass.
 
 ### Batching
@@ -529,13 +529,13 @@ Build this first because it is the main promise.
 
 * Git worktrees, test runner, flaky detection, batching with bisection, cleanup after Ctrl C or a crash.
 
-**Accept when:** the user's working tree is byte for byte identical after a normal run, a failed run and an interrupted run.
+**Accept when:** the user's working tree is byte for byte identical after a normal run, a failed run and an interrupted run. In the `editable_install` fixture, breaking the worktree copy must turn the suite red, or the run must stop with exit code 3.
 
 ### Phase 4: sabotage check and grades
 
 * Coverage contexts, function selection, sabotage runs, caching, grading.
 
-**Accept when:** the strong suite fixture is graded sensitive, the fixture whose tests have no assertions is graded blind, and no sabotage text can ever reach a commit.
+**Accept when:** the strong suite fixture is graded sensitive, the fixture whose tests have no assertions is graded blind, missing coverage contexts stop with an error on Python 3.14, and no sabotage text can ever reach a commit.
 
 ### Phase 5: receipts, undo and report
 
@@ -574,6 +574,7 @@ Each is a tiny project with its own tests and an `expected.json`.
 | `flask_routes` | Keep every route |
 | `django_small` | Keep models, migrations and template tags |
 | `plugin_entry_point` | Keep the entry point target |
+| `external_hook` | Keep a `hook` function that PyInstaller calls by name |
 | `library_public_api` | Keep public names |
 | `only_tests_use_it` | Report, do not delete |
 | `no_assertions` | Grade the suite as blind |
@@ -582,6 +583,11 @@ Each is a tiny project with its own tests and an `expected.json`.
 | `empty_parent` | Refuse instead of adding `pass` |
 | `docker_only_package` | Keep the package |
 | `duplicate_helpers` | Delete the unused copy, report the used pair |
+| `editable_install` | Test the worktree copy, or stop with exit code 3 |
+| `dead_cycle` | Delete A and B, which only call each other |
+| `side_effect_import` | Keep an import that registers something |
+| `no_final_newline` | Delete the last function with zero added lines in git |
+| `no_pytest_cov` | Report sensitivity as unknown, never as sensitive |
 
 **Release rule:** zero wrong deletions across all fixtures. Missing some dead code is acceptable. Deleting live code is not.
 
@@ -719,7 +725,7 @@ Python CLI that removes dead code and can never add any. PLAN.md is the source o
 ## Commands
 * Tests: uv run pytest -q
 * Lint: uv run ruff check . && uv run ruff format --check .
-* Types: uv run mypy src
+* Types: uv run mypy
 
 ## Git
 * Commit as Krishi Shah using the configured git identity.
