@@ -271,10 +271,39 @@ def _is_probe(unit: _Unit) -> bool:
     return False
 
 
+def _brings_back_another(parsed: _Source, unit: _Unit, whole: set[ast.stmt]) -> bool:
+    """True if the same scope sets this name further up, in code that stays."""
+    homes = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    home = next((a for a in reversed(unit.ancestors) if isinstance(a, homes)), parsed.tree)
+    name = unit.qualname if unit.alias is not None else unit.qualname.rpartition(".")[2]
+    waiting: list[ast.AST] = [*home.body, *([home.args] if hasattr(home, "args") else [])]
+    while waiting:
+        node = waiting.pop()
+        if node in whole or getattr(node, "lineno", 0) > unit.first or node is unit.alias:
+            continue
+        names: list[str | None]
+        if isinstance(node, ast.alias):
+            names = [node.asname or node.name, node.name.partition(".")[0]]
+        elif isinstance(node, ast.Name):
+            names = [] if isinstance(node.ctx, ast.Load) else [node.id]
+        else:
+            fields = ("name", "rest", "arg")
+            names = [*getattr(node, "names", []), *(getattr(node, f, None) for f in fields)]
+        if name in names or name.partition(".")[0] in names:
+            return True
+        if isinstance(node, homes):
+            waiting += node.decorator_list
+        else:
+            waiting += ast.iter_child_nodes(node)
+    return False
+
+
 def _reason_to_keep(parsed: _Source, unit: _Unit, whole: set[ast.stmt]) -> str | None:
     if unit.alias is not None and _is_probe(unit):
         return "the import is inside a try block, so it may test whether something is available"
     if unit.stmt not in whole:
+        if _brings_back_another(parsed, unit, whole):
+            return "an earlier import of the same name would take its place"
         if parsed.name_owns_its_lines(unit):
             return None
         return "removing this name would rewrite a line that other names still use"
@@ -282,6 +311,8 @@ def _reason_to_keep(parsed: _Source, unit: _Unit, whole: set[ast.stmt]) -> str |
         return "it shares a line with other code"
     if unit.first == 1 and parsed.has_bom:
         return "the line starts with a byte order mark"
+    if _brings_back_another(parsed, unit, whole):
+        return "an earlier definition of the same name would take its place"
     rest = [stmt for stmt in unit.block if stmt not in whole]
     if not rest and not isinstance(unit.owner, ast.Module):
         return "the block around it would be left empty"

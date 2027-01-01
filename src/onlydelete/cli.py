@@ -46,7 +46,8 @@ def verify(
     head: Annotated[str, typer.Argument(help="The commit after the cleanup.")],
     as_json: Annotated[bool, typer.Option("--json", help="Print the result as JSON.")] = False,
 ) -> None:
-    """Check that the change from BASE to HEAD only deletes whole functions, classes or imports.
+    """Check that the change from BASE to HEAD only deletes whole files, functions, classes, imports
+    or constants.
 
     This does not check that the deleted code was unused.
     """

@@ -77,3 +77,21 @@ def test_outside_a_repo_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     assert runner.invoke(app, ["verify", "HEAD", "HEAD"]).exit_code == 2
+
+
+def test_a_deleted_file_is_named_as_a_whole_file(repo: Path) -> None:
+    git("rm", "-q", NAME)
+    git("commit", "-qm", "change")
+    result = runner.invoke(app, ["verify", "HEAD~1", "HEAD"])
+    assert result.exit_code == 0
+    assert "  removed the whole file (8 lines)" in result.output
+    assert "Lines removed: 8. Added lines: 0" in result.output
+
+
+def test_moving_code_to_another_file_is_rejected(repo: Path) -> None:
+    (repo / "other.py").write_bytes(b"y = 1\n")
+    commit()
+    git("rm", "-q", NAME)
+    (repo / "other.py").write_bytes(b"y = 1\n" + BEFORE)
+    commit()
+    assert runner.invoke(app, ["verify", "HEAD~1", "HEAD"]).exit_code == 4

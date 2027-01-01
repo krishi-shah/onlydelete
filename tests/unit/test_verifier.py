@@ -111,7 +111,7 @@ def test_rejects_subtle_attack(before: bytes, after: bytes) -> None:
 
 def test_emptying_a_file_is_fine_only_if_everything_was_a_unit() -> None:
     assert problems(BEFORE, b"") == ()
-    assert problems(BEFORE + b"x = 1\n", b"")
+    assert problems(BEFORE + b"x()\n", b"")
     assert verify_file("m.py", BEFORE, b"", []).problems
 
 
@@ -141,7 +141,9 @@ def test_strict_mode_needs_every_name_of_a_removed_import() -> None:
     "change",
     [
         Change("m.py", None, "100644", b"", AFTER),
-        Change("m.py", "100644", None, BEFORE, b""),
+        Change("m.txt", "100644", None, b"a\n", b""),
+        Change("m.py", "120000", None, b"n.py", b""),
+        Change("m.py", "160000", None, b"", b""),
         Change("m.py", "100644", "100755", BEFORE, AFTER),
         Change("m.py", "120000", "120000", BEFORE, AFTER),
         Change("m.txt", "100644", "100644", b"a\nb\n", b"a\n"),
@@ -149,3 +151,16 @@ def test_strict_mode_needs_every_name_of_a_removed_import() -> None:
 )
 def test_rejects_added_deleted_mode_link_and_other_files(change: Change) -> None:
     assert verify_change(change).problems
+
+
+@pytest.mark.parametrize(
+    ("before", "lines"), [(BEFORE, 21), (b"", 0), (b"f()\nx", 2), (b"print 'python 2'\n", 1)]
+)
+def test_accepts_the_deletion_of_a_whole_python_file(before: bytes, lines: int) -> None:
+    change = Change("a/m.py", "100644", None, before, b"")
+    report = verify_change(change)
+    assert report.problems == ()
+    assert report.lines_removed == lines
+    assert [(u.kind, u.qualname, u.end_line) for u in report.removed] == [("file", "a/m.py", lines)]
+    # An approval is for a part of a file, never for all of it.
+    assert verify_change(change, candidates_in("a/m.py", before)).problems
