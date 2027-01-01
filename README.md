@@ -1,44 +1,94 @@
-# Only Delete
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="Only Delete: removes dead Python code, can never add any" width="100%">
+</p>
 
-> The AI that makes your codebase smaller.
+<p align="center">
+  <a href="https://github.com/krishi-shah/onlydelete/actions/workflows/ci.yml"><img src="https://github.com/krishi-shah/onlydelete/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/python-3.11%20to%203.14-3776AB" alt="Python 3.11 to 3.14">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/status-early%20development-f0883e" alt="Status: early development">
+</p>
 
-**Early development.** One command works today: `onlydelete verify`. Finding and deleting dead code is not built yet.
+Cleanup changes are hard to review, because one edited line can hide among hundreds of deleted ones. Only Delete proves that a change removes whole Python functions, classes, methods or imports, and does nothing else.
 
-## Check that a cleanup only deletes
+> [!NOTE]
+> `onlydelete verify` works today. Finding and deleting dead code for you is not built yet. See the [roadmap](#roadmap).
+
+## Quick start
+
+You need git and [uv](https://docs.astral.sh/uv/).
 
 ```text
 uv tool install git+https://github.com/krishi-shah/onlydelete
+```
+
+Then, inside any git repository:
+
+```text
 onlydelete verify main my-cleanup-branch
 ```
 
-Run it inside a git repository. It compares two commits and passes only if every change removes whole Python functions, classes, methods or imports. An edited line, a new file or a deleted `not` makes it exit with code 4, so it can guard a cleanup in CI. Add `--json` for a result that scripts can read.
+This is the real output for [a cleanup that was merged into Black](https://github.com/psf/black/pull/5041):
 
-It compares the two commits directly. If `main` has moved on since the branch started, use the commit where they split, which `git merge-base main my-cleanup-branch` prints.
+```text
+src/black/mode.py
+  removed class Deprecated (line 243)
+src/black/nodes.py
+  removed function is_function_or_class (line 845)
+src/black/parsing.py
+  removed function matches_grammar (line 105)
+  removed function lib2to3_unparse (line 115)
+Only deletions. Lines removed: 24. Added lines: 0
+```
 
-It does **not** tell you whether the deleted code was unused. It also rejects changes that may be fine but that it cannot prove, such as deleting a whole file, removing a constant, or removing one name from a shared import line.
+The two commits are compared directly. If `main` has moved on since the branch started, use the commit where they split, which `git merge-base main my-cleanup-branch` prints.
 
-## Where this is going
+### Use it in CI
 
-Only Delete will be a command line tool that removes dead code from Python projects that use pytest and git. It is built around three promises:
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Only whole units were deleted, or nothing changed |
+| 2 | Bad usage, such as an unknown commit |
+| 4 | The change does something else |
 
-* **It cannot add code.** A deterministic engine removes whole units, and an independent verifier rejects any result that contains something new.
-* **It tests your tests.** It breaks nearby live code in a throwaway copy to see whether your suite notices. This is a small form of mutation testing, an established idea.
-* **Every deletion can be reversed.** Each removal is its own commit, with its evidence attached.
+Add `--json` for a result that scripts can read.
+
+## How it works
+
+1. It reads both versions of every changed file from git. It never runs your code.
+2. It looks for a way to turn the old file into the new one by copying lines byte for byte and skipping whole units. If there is none, the change is rejected.
+3. It compares the syntax trees and docstrings, so the code that is left must still mean the same.
+
+An edited constant, a deleted `not`, an added `pass`, a new file and reformatted code are all rejected. Only blank lines and comments right beside a removed unit may go with it.
 
 ## Limits
 
-* Static analysis and tests cannot prove that Python code is unused. Reflection, plugins and outside callers can always exist. Only Delete gathers evidence, not proof.
-* A run will execute your project's test suite, so only use it on code you trust.
+* It does **not** tell you whether the deleted code was unused. Static analysis and tests cannot prove that for Python, because reflection, plugins and outside callers can always exist.
+* It rejects some changes that may be fine but that it cannot prove: deleting a whole file, removing a constant, or removing one name from a shared import line.
+* It checks Python files only. A change to any other file is rejected.
+
+## Roadmap
+
+* [x] **Verifier:** prove that a change only deletes
+* [x] **Engine:** remove whole units without rewriting a line (internal for now)
+* [ ] **Detection:** find dead code, and keep anything in doubt
+* [ ] **Test your tests:** break nearby live code in a throwaway copy to see whether the suite notices. This is a small form of mutation testing, an established idea.
+* [ ] **Undo:** one commit per deletion, each with its evidence
+* [ ] **Claude Code plugin**
+
+The full design is in [PLAN.md](PLAN.md), the current status is in [docs/progress.md](docs/progress.md), and [docs/competitors.md](docs/competitors.md) covers similar tools.
 
 ## Development
 
 ```text
+git clone https://github.com/krishi-shah/onlydelete
+cd onlydelete
 uv sync
 uv run pytest -q
 ```
 
-The full design is in [PLAN.md](PLAN.md).
+Found a change that `verify` accepts but should not? That is the most serious bug this project can have. Please [open an issue](https://github.com/krishi-shah/onlydelete/issues) with the code before and after.
 
 ## License
 
-MIT
+[MIT](LICENSE)

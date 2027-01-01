@@ -22,6 +22,10 @@ classifiers = [
 ]
 dependencies = ["typer>=0.15"]
 
+[project.urls]
+Repository = "https://github.com/krishi-shah/onlydelete"
+Issues = "https://github.com/krishi-shah/onlydelete/issues"
+
 [project.scripts]
 onlydelete = "onlydelete.cli:app"
 
