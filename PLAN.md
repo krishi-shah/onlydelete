@@ -19,7 +19,7 @@
 
 ## 1. What makes this different
 
-Dead code finders and cleanup skills already exist. Skylos detects dead code and can also fix it, test it and open PRs. Several Claude Code skills delete code and then run tests. "Finds dead code and runs your tests" is not enough to stand out.
+Dead code finders and cleanup skills already exist. Skylos detects dead code, can remove it with `skylos clean --apply`, can run the test suite, writes receipts, and flags tests without asserts. Its cloud service opens PRs. Several Claude Code skills delete code and then run tests. "Finds dead code and runs your tests" is not enough to stand out.
 
 Only Delete competes on three promises:
 
@@ -27,13 +27,15 @@ Only Delete competes on three promises:
 | --- | --- |
 | **It cannot add code** | The model never edits source files. A deterministic engine removes whole syntax units, and an independent verifier rejects any result that contains something new. |
 | **It tests your tests** | Before trusting a green run, it breaks nearby live code on purpose, in a throwaway copy, to see whether the suite notices. |
-| **Every deletion has a receipt** | Each removal is its own commit with its evidence attached, and one command reverses it. |
+| **Every deletion can be reversed** | Each removal is its own commit with its evidence attached, and one command reverses it. Receipts alone are not unique, since Skylos writes them too. |
 
 ### The problem with "tests still pass"
 
 Truly dead code is almost never covered by tests. So deleting it and seeing green proves very little by itself: a weak suite stays green whatever you remove. Low coverage of the candidate is also not a reason to skip it, because that is what dead code looks like.
 
 The useful question is: **would these tests have noticed if something in this area broke?** The sabotage check in section 6 answers that. It is the core idea of the project.
+
+This is a small, targeted form of mutation testing. The README must credit that field and never imply that we invented it.
 
 ### What we will not claim
 
@@ -69,12 +71,12 @@ These apply to the product and are tested in CI.
 
 1. The model never writes to source files. It can only choose candidate IDs and explain them.
 2. Every changed source file must pass the deletion only verifier in section 5.
-3. All work happens in a separate git worktree on a new branch. The user's working tree is never modified.
+3. All work happens in a separate git worktree on a new branch. The user's working tree is never modified. Receipts and caches live in the git common directory, not in the working tree.
 4. Refuse to start if the working tree is dirty or the baseline tests fail.
 5. Never delete test files or test functions.
 6. Never push, merge or open a PR.
 7. When evidence is missing or unclear, keep the code.
-8. No network calls during a run, except installing packages for the package check.
+8. Only Delete's own code makes no network calls during a run, except installing packages for the package check. We cannot promise this for the user's test suite, and the README says so.
 9. Sabotage edits exist only in a temporary worktree that is destroyed afterwards.
 10. Warn clearly that a run executes the project's test suite, so users should only run it on code they trust.
 
@@ -139,11 +141,21 @@ onlydelete/
 | Terminal output | `rich` |
 | Unused symbols | `vulture` Python API |
 | Unused packages | `deptry` as a subprocess |
-| Coverage per test | `pytest-cov` with test contexts |
+| Coverage per test | `pytest-cov` with test contexts, installed in the **target project's** environment |
 | Editing TOML | `tomlkit` |
 | Dev tools | `pytest`, `hypothesis`, `ruff`, `mypy` |
 
 Use the standard library `ast` and `tokenize` for analysis and deletion. Check every tool's current flags with `--help` or its docs before writing an adapter. Do not guess flags.
+
+### Two environments
+
+Only Delete is installed in its own environment. Tests, coverage, type checkers and deptry run in the target project's environment. Consequences:
+
+* `pytest-cov` is not our dependency. `doctor` checks that the target environment has it. Without it, sensitivity is "unknown", so the grade is at most B.
+* deptry needs the target environment to map package names to import names. Unused packages are rule `DEP002`, and `--json-output` writes the findings.
+* Vulture gives every unused function, class and method the same 60% confidence, so that number cannot rank candidates.
+
+Each runtime dependency is added in the phase that first uses it.
 
 ---
 
@@ -167,7 +179,7 @@ Refuse the operation when:
 * The file does not parse, or its encoding cannot be preserved.
 * The file changed since the scan. Compare a stored SHA 256.
 
-Preserve line endings, encoding and final newline. Never run a formatter.
+The engine only cuts byte ranges. It never adjusts line endings, encoding or the end of the file. If the last function of a file with no final newline is removed, the newline before it stays, because trimming it would make git show an added line. Never run a formatter.
 
 ### Verifier
 
@@ -178,6 +190,16 @@ Preserve line endings, encoding and final newline. Never run a formatter.
 3. **Everything else is identical:** the AST of each remaining node is unchanged, apart from approved import names.
 4. **No new files, renames or mode changes.**
 5. Python files still parse.
+6. **Bytes match:** the final bytes equal the original bytes with the removed ranges cut out. The verifier works out those ranges itself, and never takes them from the engine. This catches whitespace edits that rule 1 ignores.
+
+The verifier has two modes:
+
+| Mode | Used by | Rule 2 means |
+| --- | --- | --- |
+| Strict | `onlydelete run` | Every removed region is an approved candidate |
+| Standalone | `onlydelete verify BASE HEAD` | Every removed region is a whole unit that the engine supports, since no candidate list exists |
+
+Standalone mode proves that a change only deletes whole units. It does not say that deleting them was safe.
 
 Lockfiles are the one exception. They are regenerated by the package manager, listed separately in the report, and never counted in the line total.
 
@@ -187,24 +209,27 @@ Verifier failure aborts the whole run with exit code 4 and keeps nothing.
 
 ## 6. Evidence pipeline
 
-Run the gates in this order, cheapest first.
+Run the gates in this order: 0, 1, 3, 4, 2, 5, 6. Gate 4 comes before gate 2 because a text search would also find the test references, and "only tests use this" could then never be reported.
 
 ### Gate 0: baseline
 
 * Git tree is clean and the project is a git repo.
-* Run the full suite twice. Both runs must pass with the same test IDs and outcomes.
+* Run the full suite twice, **inside the run worktree**. Both runs must pass with the same test IDs and outcomes.
+* Prove that the tests exercise the worktree. With an editable install, they can import the user's original source instead, and every deletion would then look safe. Put the worktree's source roots first on `PYTHONPATH`, then check that each project module's `__file__` is inside the worktree. If any is not, stop with exit code 3. Repeat this check in gates 5 and 6.
+* Set `COVERAGE_CORE=ctrace`. On Python 3.14 the default core is `sysmon`, which does not support per test contexts. Coverage dropped them silently before 7.15.3 and only warns since.
+* Empty coverage contexts are an error, never "no tests cover this". Contexts under xdist are undocumented, so test that case in Phase 4.
 * Tests that change between runs are flaky. Stop and list them, unless the user excludes them in config.
 * Record duration, collected test IDs, and coverage contexts.
 
 ### Gate 1: no static references
 
-* Start from Vulture results, then confirm with our own reference graph.
+* Candidates come from both Vulture and our own reference graph, and the graph must confirm each one. Vulture alone is not enough: it counts a name as used if anything loads it, so it never finds dead code that calls itself in a cycle.
 * Group dead chains into connected components and treat each one as a single candidate.
 * Repeat the scan after each accepted batch until nothing new appears, up to 5 rounds.
 
 ### Gate 2: no textual references
 
-Search the whole repo for the symbol name, including strings, YAML, TOML, JSON, templates, shell scripts, Dockerfiles, CI files and docs. Any match outside the candidate blocks automatic deletion and is shown to the user.
+Search the whole repo for the symbol name, including strings, YAML, TOML, JSON, templates, shell scripts, Dockerfiles, CI files and docs. Any match outside the candidate blocks automatic deletion and is shown to the user. Matches inside the same dead chain do not count.
 
 ### Gate 3: not reachable by convention
 
@@ -215,7 +240,9 @@ Keep the symbol if any of these is true:
 * It is a dunder method, overrides a base class method, or belongs to a class with an unresolved outside base class.
 * It matches a framework pattern, such as Django models and migrations, pytest hooks and fixtures, Celery tasks, Click commands, or Pydantic validators.
 * Its module uses `getattr` with a dynamic name, `globals()`, `importlib`, `eval` or `exec`.
-* The project is a library and the name is public. Library mode is on by default when the project has a build backend and no `app = true` setting.
+* The project is a library and the name is public. Library mode is on by default when the project has a build backend and no `app = true` setting. Many applications have a build backend, so the report says when library mode is the only reason something was kept.
+
+Orphaned imports: importing a module can have side effects, such as registering a plugin. Remove an import only if our own deletion orphaned it and it also passes gates 2, 3 and 6. Otherwise report it.
 
 ### Gate 4: referenced only by tests
 
@@ -262,6 +289,7 @@ Test runs are the slow part, so:
 * If it is red, split in half and repeat until the culprit is found.
 * Reject culprits and record which test caught them.
 * After all batches, run the full suite once more on the final combined result.
+* Commits are split per candidate group after the batch passes, so the states between them are not tested. Each receipt says which batch was tested.
 
 ### Grades
 
@@ -325,7 +353,7 @@ class Receipt:
     tool_version: str
 ```
 
-Store receipts as JSON in `.onlydelete/runs/<run_id>/`. Include a `schema_version` field. Add `.onlydelete/` to the local `.git/info/exclude`, not to the user's `.gitignore`, because editing that file would be adding something.
+Store receipts as JSON in `onlydelete/runs/<run_id>/` inside the git common directory (`git rev-parse --git-common-dir`). Include a `schema_version` field. Nothing is written to the working tree, so no ignore entry is needed.
 
 ---
 
@@ -337,8 +365,8 @@ Store receipts as JSON in `.onlydelete/runs/<run_id>/`. Include a `schema_versio
 | `onlydelete run` | Full pipeline on a new branch |
 | `onlydelete explain ID` | Show every gate result for one candidate |
 | `onlydelete report` | Write Markdown and HTML for the latest run |
-| `onlydelete undo ID` | Revert one deletion commit on the run branch |
-| `onlydelete verify BASE HEAD` | Run only the verifier on any two commits |
+| `onlydelete undo ID` | Revert one deletion commit on the run branch, then rerun the suite |
+| `onlydelete verify BASE HEAD` | Run only the verifier, in standalone mode, on any two commits |
 | `onlydelete doctor` | Check git, tests, flakiness and config |
 
 Useful flags: `--json`, `--max-candidates`, `--include-b`, `--only packages`, `--path`, `--test-command`, `--time-budget`, `--dry-run`.
@@ -457,7 +485,9 @@ Important details:
 
 * **Only block while a session is active.** Use a marker file holding the session ID and a start time, and ignore it after 2 hours. Otherwise, installing the plugin would block all of the user's normal edits.
 * A shell command can still write files, so the hook is a convenience. The verifier is the real guarantee. Say this in the README.
-* If the CLI is missing, the hook must not break the user's session.
+* If the CLI is missing, edits still go through, but Claude Code shows a failure notice each time. The README must say to install the CLI first.
+* The hook receives `session_id` on stdin. How the CLI learns that ID for the marker file is an open question for this phase.
+* The marketplace entry uses `"source": "./"`, and the skill appears as `onlydelete:onlydelete`.
 
 Test locally with `claude --plugin-dir .` and run `claude plugin validate .` before each release. Confirm the current hook and plugin format in the official docs when you reach this phase.
 
@@ -469,7 +499,7 @@ Test locally with `claude --plugin-dir .` and run `claude plugin validate .` bef
 
 * Check that the name `onlydelete` is free on PyPI and GitHub. If not, pick another before writing code.
 * Read the current Skylos README, and try it on one repo. Write `docs/competitors.md` with what it does better and what we do that it does not.
-* Scaffold the package, linting, types, tests and CI for Python 3.11 to 3.13.
+* Scaffold the package, linting, types, tests and CI for Python 3.11 to 3.14, with one Windows job.
 
 **Accept when:** `onlydelete --help` works after a local install, and CI is green.
 
@@ -479,7 +509,8 @@ Build this first because it is the main promise.
 
 * Write the verifier tests before the verifier.
 * Add property tests: generate random modules, delete random units, and check that the verifier accepts.
-* Add attack tests: insert a token, delete a `not`, change a constant, reorder functions, add `pass`, rename a file. All must be rejected.
+* Add attack tests: insert a token, delete a `not`, change a constant, reorder functions, add `pass`, change only whitespace, rename a file. All must be rejected.
+* Test removing the last function of a file with no final newline. Git must show zero added lines.
 
 **Accept when:** 500 or more generated cases pass, all attacks are rejected, and files with CRLF endings, decorators, comments, nested functions and non ASCII text survive unchanged outside the deletion.
 
@@ -487,7 +518,8 @@ Build this first because it is the main promise.
 
 * Build the symbol detector, reference graph, gates 1 to 4, and `scan`.
 * Create the fixtures in section 11.
-* Run `scan` on 5 real open source apps and check 50 candidates by hand.
+* Write the list of 5 repos, with pinned commits, before the first scan. Choose applications, not libraries, and set `app = true`. Polished libraries have little dead code left: 21 merged Skylos cleanup PRs removed 993 lines in total.
+* Run `scan` on those 5 apps and check 50 candidates by hand.
 
 **Go** if at least 80% of candidates that pass gates 1 to 4 look truly dead to you, and at least 3 of the 5 repos have 100 or more removable lines.
 
@@ -561,7 +593,7 @@ Nobody will trust this tool without numbers, and these numbers also go on the re
 
 ### Choosing repos
 
-Write the rule in `bench/README.md` before looking at results: 20 Python applications with a passing pytest suite, 500 or more stars, a permissive license, and a suite that finishes in under 10 minutes. Pin each commit. Publish results for all 20, including failures. Run everything in a container with no secrets, because it executes other people's code.
+Write the rule in `bench/README.md` before looking at results: 20 Python applications (scanned with `app = true`) with a passing pytest suite, 500 or more stars, a permissive license, and a suite that finishes in under 10 minutes. Pin each commit. Publish results for all 20, including failures. Run everything in a container with no secrets, because it executes other people's code.
 
 ### What to measure
 
@@ -685,9 +717,9 @@ Python CLI that removes dead code and can never add any. PLAN.md is the source o
 * Check library docs before using a flag or API you are unsure of.
 
 ## Commands
-* Tests: pytest -q
-* Lint: ruff check . && ruff format --check .
-* Types: mypy src
+* Tests: uv run pytest -q
+* Lint: uv run ruff check . && uv run ruff format --check .
+* Types: uv run mypy src
 
 ## Git
 * Commit as Krishi Shah using the configured git identity.
