@@ -4,7 +4,7 @@ We ran `clean` on real projects and read every deletion, or let a compiler judge
 
 ## Projects that it had never seen
 
-The rules were finished before these four were tried. All four were run with `--app`.
+The rules were finished before these projects were tried. All of them were run with `--app`.
 
 | Project | Commit | Deleted | Lines | Wrong |
 | --- | --- | --- | --- | --- |
@@ -12,10 +12,22 @@ The rules were finished before these four were tried. All four were run with `--
 | juice-shop/juice-shop | 2ce4a9b | 10 | 348 | 0 |
 | sissbruecker/linkding | 33a9c58 | 2 | 9 | 0 |
 | paperless-ngx/paperless-ngx | 422f02a | 1 | 13 | 0 |
+| BookStackApp/BookStack | 173fd86 | 35 | 273 | 0 |
+| umami-software/umami | 71b7be5 | 33 | 152 | 0 |
+| mealie-recipes/mealie | 0d778ac | 26 | 302 | 0 |
+| mihonapp/mihon | 4656894 | 13 | 13 | 0 |
+| atuinsh/atuin | 010560d | 9 | 34 | 0 |
+| ShareX/ShareX | f37106a | 4 | 20 | 0 |
+| TeamNewPipe/NewPipe | e016c27 | 3 | 6 | 0 |
+| lobsters/lobsters | 063b69d | 1 | 10 | 0 |
+| koel/koel | f832b95 | 1 | 1 | 0 |
+| pocketbase/pocketbase | 7f2773e | 1 | 1 | 0 |
+| gotify/server | 7a747e8 | 0 | 0 | 0 |
+| pi-hole/pi-hole | f961c0b | 0 | 0 | 0 |
 
-After the cleanup of memos, `tsc` accepts its web app, and `go vet` accepts the changed Go packages and the API server that uses them.
+After the cleanup of memos, `tsc` accepts its web app, and `go vet` accepts the changed Go packages and the API server that uses them. The other projects were not compiled.
 
-For each deletion we searched the whole project for the name. Wrong means that something in the project still uses it. Use from outside the project cannot be seen this way. Four projects are a small sample, so this is not an accuracy figure.
+For each deletion we searched the whole project for the name. Wrong means that something in the project still uses it. Use from outside the project cannot be seen this way. Sixteen projects are a small sample, so this is not an accuracy figure.
 
 ## Projects that shaped the rules
 
@@ -53,7 +65,18 @@ Each of these is now a test.
 | LNbits | Functions marked as deprecated are kept for other projects |
 | Hugo | The build tool Mage runs exported functions by name |
 
+## How long it takes
+
+Times on one Windows laptop. Before means version 0.6.0. Every deletion in 35 projects stayed the same.
+
+| Step | Project | Before | Now |
+| --- | --- | --- | --- |
+| Read 2,622 files for the first time, two runs | BookStack | 70.1 s, 34.5 s | 3.7 s, 4.0 s |
+| Find the unused code | LNbits | 42.5 s | 21.9 s |
+
+Projects where nothing is found gain little in the second step.
+
 ## What this shows
 
-* Well kept projects have little unused code that can be found this way. Three of the sixteen had none.
+* Well kept projects have little unused code that can be found this way. Five of the twenty eight had none.
 * The mistakes came from code that is called without its name being written down. There will be more ways to do that than we know. So run your tests after a cleanup, and please report what it got wrong.
