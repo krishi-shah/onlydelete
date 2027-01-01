@@ -7,9 +7,9 @@
 | Name is free | Met | PyPI returned 404 for `onlydelete` on 31 December 2026. No GitHub repository or account with that name turned up. The name is not reserved until the first release. |
 | Skylos read and tried on one repo | Met | [competitors.md](competitors.md) |
 | `onlydelete --help` works after a local install | Met | Built wheel installed in a clean environment and run from another folder, on Windows |
-| CI is green | **Not met** | The first run failed on every test job: Typer forces colors on GitHub Actions, which broke one text check in our tests. Fixed and reproduced locally, waiting for the next push. |
+| CI is green | Met | [Run 53071814719](https://github.com/krishi-shah/onlydelete/actions/runs/53071814719) passed on Ubuntu with Python 3.11 to 3.14 and on Windows with 3.13. The first run failed because Typer forces colors on GitHub Actions, which broke one text check in our tests. |
 
-Local checks on Windows: tests on Python 3.11 and 3.14, ruff and mypy all pass. Python 3.12, Python 3.13 and Linux are only covered by CI.
+Local checks on Windows also pass: tests on Python 3.11, 3.13 and 3.14, ruff and mypy.
 
 ### Skipped or simplified
 
