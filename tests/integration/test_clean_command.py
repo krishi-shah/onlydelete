@@ -1,5 +1,6 @@
 """`onlydelete clean` changes files, so these tests are about what it must never do."""
 
+import io
 import json
 import os
 import subprocess
@@ -10,7 +11,7 @@ import pytest
 from typer.testing import CliRunner
 
 from onlydelete import clean as clean_module
-from onlydelete.cli import app
+from onlydelete.cli import app, clean
 
 PYTHON = "import os\nimport sys\n\n\ndef unused():\n    return os.name\n\n\nprint(sys.path)\n"
 CLEANED = "import sys\n\n\nprint(sys.path)\n"
@@ -136,6 +137,18 @@ def test_stops_if_a_file_changes_meanwhile(repo: Path, monkeypatch: pytest.Monke
     code, output = run()
     assert code == 2 and "web/a.js changed" in output
     assert Path("app.py").read_text() == PYTHON
+
+
+def test_says_that_it_works_only_to_a_person(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    assert "Looking for" not in run("--dry-run")[1]
+    terminal = Terminal()
+    monkeypatch.setattr(sys, "stderr", terminal)
+    clean(dry_run=True)
+    assert terminal.getvalue().startswith("Looking for unused code in 3 files.")
 
 
 def test_json_names_everything(repo: Path) -> None:

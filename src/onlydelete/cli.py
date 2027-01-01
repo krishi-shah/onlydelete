@@ -77,6 +77,12 @@ def main(
             stream.reconfigure(errors="backslashreplace")
 
 
+def _say(message: str) -> None:
+    """Tell a person who waits at a terminal what is going on. Scripts never see it."""
+    if sys.stderr.isatty():
+        typer.echo(message, err=True)
+
+
 @app.command()
 def clean(
     folder: Annotated[str, typer.Argument(help="Only delete code inside this folder.")] = ".",
@@ -102,6 +108,7 @@ def clean(
                 "the cleanup. To only look, use: onlydelete clean --dry-run"
             )
         editable = [n for n, safe in names.items() if safe and n.startswith(inside)]
+        _say(f"Looking for unused code in {len(names)} files. Large projects can take a minute.")
         files = load_files(root, names, editable)
         plan = plan_cleanup(files, config)
         if not dry_run:
@@ -135,7 +142,7 @@ def check(
     ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Print the result as JSON.")] = False,
 ) -> None:
-    """Prove that a cleanup of Python code only deletes. You can leave out the word check.
+    """Prove that a cleanup only deletes. You can leave out the word check.
 
     Without arguments it checks your current work, committed or not.
 
