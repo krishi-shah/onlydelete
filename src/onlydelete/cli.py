@@ -10,6 +10,7 @@ import typer
 
 from onlydelete import __version__
 from onlydelete.gitops import GitError, changes_between
+from onlydelete.report import as_text, is_clean
 from onlydelete.verifier import verify_change
 
 EXIT_USAGE = 2
@@ -33,7 +34,7 @@ def main(
         ),
     ] = False,
 ) -> None:
-    """Only Delete removes dead Python code and can never add any."""
+    """Only Delete proves that a cleanup of Python code only deletes."""
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(errors="backslashreplace")
@@ -55,28 +56,12 @@ def verify(
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(EXIT_USAGE) from error
 
-    ok = not any(report.problems for report in reports)
-    lines = sum(report.lines_removed for report in reports)
     if as_json:
+        lines = sum(report.lines_removed for report in reports)
         files = [asdict(report) for report in reports]
-        typer.echo(json.dumps({"ok": ok, "lines_removed": lines, "files": files}, indent=2))
+        payload = {"ok": is_clean(reports), "lines_removed": lines, "files": files}
+        typer.echo(json.dumps(payload, indent=2))
     else:
-        for report in reports:
-            typer.echo(_printable(report.path))
-            for problem in report.problems:
-                typer.echo(f"  rejected: {problem}")
-            for unit in report.removed:
-                typer.echo(f"  removed {unit.kind} {unit.qualname} (line {unit.start_line})")
-        if not reports:
-            typer.echo("Nothing changed between these commits.")
-        elif ok:
-            typer.echo(f"Only deletions. Lines removed: {lines}. Added lines: 0")
-        else:
-            typer.echo("This change does more than delete whole units.")
-    if not ok:
+        typer.echo(as_text(reports))
+    if not is_clean(reports):
         raise typer.Exit(EXIT_REJECTED)
-
-
-def _printable(path: str) -> str:
-    """File names come from the repo, so never let them send control codes to the terminal."""
-    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in path)

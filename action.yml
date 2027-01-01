@@ -1,0 +1,49 @@
+name: Only Delete
+description: Check that a pull request only deletes whole Python functions, classes, methods or imports.
+branding:
+  icon: scissors
+  color: red
+
+inputs:
+  base:
+    description: The commit before the change. Found automatically for pull_request.
+    default: ""
+  head:
+    description: The commit after the change. Found automatically for pull_request.
+    default: ""
+  path:
+    description: The folder of the checkout, if it is not the workspace.
+    default: "."
+
+# The repo being checked may come from a stranger. Nothing in it may affect how this is installed
+# or run, so the install happens in another folder, ignores settings files, and takes the
+# dependencies from our lock file. Inputs reach the scripts only as environment variables.
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: "0.13.16"
+        enable-cache: "false"
+
+    - name: Install Only Delete
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        ENVIRONMENT: ${{ runner.temp }}/onlydelete-env
+      run: |
+        UV_PROJECT_ENVIRONMENT="$ENVIRONMENT" uv sync --quiet --no-config --project "$ACTION_PATH" \
+          --python 3.14 --locked --no-dev --no-editable
+
+    - name: Check that the change only deletes
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      env:
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_HEAD: ${{ inputs.head }}
+        ENVIRONMENT: ${{ runner.temp }}/onlydelete-env
+      run: |
+        python="$ENVIRONMENT/bin/python"
+        if [ "$RUNNER_OS" = "Windows" ]; then python="$ENVIRONMENT/Scripts/python.exe"; fi
+        "$python" -I -X utf8 -m onlydelete.action

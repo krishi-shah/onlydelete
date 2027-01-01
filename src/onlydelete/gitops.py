@@ -48,6 +48,11 @@ def resolve_commit(revision: str) -> str:
     return found.decode().strip()
 
 
+def parents(commit: str) -> list[str]:
+    """Return the parents that are present. A shallow clone hides them."""
+    return _git("rev-list", "--parents", "--max-count=1", commit).decode().split()[1:]
+
+
 def changes_between(base: str, head: str) -> Iterator[Change]:
     """Yield every path that differs. A rename shows up as one deletion and one addition."""
     base, head = resolve_commit(base), resolve_commit(head)

@@ -44,3 +44,44 @@ jobs:
       - name: Run the built wheel in a clean environment
         shell: bash
         run: uv run --isolated --no-project --with dist/*.whl onlydelete --help
+
+  action:
+    name: GitHub Action on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Make a repo with a clean commit and an edited one
+        shell: bash
+        run: |
+          git init -q demo
+          cd demo
+          git config user.name demo
+          git config user.email demo@example.com
+          printf 'def f():\n    pass\n\n\nx = 1\n' > m.py
+          git add m.py
+          git commit -qm start
+          printf 'x = 1\n' > m.py
+          git commit -qam clean
+          printf 'x = 2\n' > m.py
+          git commit -qam edited
+      - name: Accept the clean commit
+        uses: ./
+        with:
+          path: demo
+          base: HEAD~2
+          head: HEAD~1
+      - name: Reject the edited commit
+        id: edited
+        continue-on-error: true
+        uses: ./
+        with:
+          path: demo
+          base: HEAD~1
+          head: HEAD
+      - name: Fail if the edited commit was accepted
+        if: steps.edited.outcome != 'failure'
+        run: exit 1
