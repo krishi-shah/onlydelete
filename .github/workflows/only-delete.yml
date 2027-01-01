@@ -1,0 +1,18 @@
+name: Only Delete
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  only-delete:
+    if: contains(github.event.pull_request.labels.*.name, 'cleanup')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: krishi-shah/onlydelete@v0.1.0
