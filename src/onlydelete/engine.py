@@ -69,6 +69,8 @@ class _Source:
             }
         except (SyntaxError, ValueError, LookupError, RecursionError, MemoryError) as error:
             raise _Unreadable(f"the file does not parse: {error}") from error
+        code = [stmt for stmt in self.tree.body if not _is_string(stmt)]
+        self.first_code = code[0].lineno if code else 0
         self.units = list(self._walk(self.tree, "", False, ()))
 
     def _walk(
@@ -151,11 +153,13 @@ def _encoding(data: bytes) -> str:
     return tokenize.detect_encoding(io.BytesIO(data).readline)[0]
 
 
-def _damage(result: bytes, encoding: str) -> str | None:
+def _damage(original: bytes, result: bytes, encoding: str) -> str | None:
     """Last check on the whole result, for effects that no single unit shows."""
     try:
         if _encoding(result) != encoding:
             return "a comment would move up and change the file encoding"
+        if result.startswith(b"#!") and not original.startswith(b"#!"):
+            return "a comment would move to the top and become a shebang"
         _parse(result)
     except (SyntaxError, ValueError) as error:
         return f"the result would not parse: {error}"
@@ -214,7 +218,7 @@ def delete(source: bytes, approved: Sequence[Candidate]) -> Deletion:
     removed = [u for u in chosen.values() if u not in refused]
     gone = _lines_to_cut(parsed, removed)
     kept = b"".join(line for n, line in enumerate(parsed.lines, 1) if n not in gone)
-    if problem := _damage(kept, parsed.encoding):
+    if problem := _damage(source, kept, parsed.encoding):
         return Deletion(source, (), tuple(Refusal(c, reasons.get(c, problem)) for c in approved))
     return Deletion(
         kept,
@@ -255,7 +259,21 @@ def _refusals(parsed: _Source, chosen: set[_Unit]) -> dict[_Unit, str]:
         refused |= new
 
 
+def _is_probe(unit: _Unit) -> bool:
+    """True for an import in a `try` body, where a failing import can be the whole point."""
+    child = unit.stmt
+    for parent in reversed(unit.ancestors):
+        if isinstance(parent, ast.FunctionDef | ast.AsyncFunctionDef):
+            return False
+        if isinstance(parent, ast.Try | ast.TryStar) and child in parent.body:
+            return True
+        child = parent
+    return False
+
+
 def _reason_to_keep(parsed: _Source, unit: _Unit, whole: set[ast.stmt]) -> str | None:
+    if unit.alias is not None and _is_probe(unit):
+        return "the import is inside a try block, so it may test whether something is available"
     if unit.stmt not in whole:
         if parsed.name_owns_its_lines(unit):
             return None
@@ -295,14 +313,16 @@ def _lines_to_cut(parsed: _Source, units: list[_Unit]) -> set[int]:
         first = unit.first if unit.alias is None else unit.stmt.lineno
         last = _end(unit.stmt)
         column = unit.stmt.col_offset
-        top = first
-        while parsed.comments.get(top - 1) == column:
-            top -= 1
-        # A comment block that starts the file is a header: a shebang, encoding or license.
-        if top > 2:
-            first = top
-        while parsed.comments.get(last + 1, -1) > column:
-            last += 1
+        # A comment above an import is usually a heading or a license, so it always stays.
+        if unit.alias is None:
+            top = first
+            while parsed.comments.get(top - 1) == column:
+                top -= 1
+            # Comments above all code are a header: a shebang, encoding, license or metadata.
+            if top > parsed.first_code:
+                first = top
+            while parsed.comments.get(last + 1, -1) > column:
+                last += 1
         cut.update(range(first, last + 1))
         spans.append((first, last))
 

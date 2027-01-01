@@ -1,0 +1,106 @@
+"""Attacks that need a real git repository."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+LIVE = "def f():\n    pass\n\n\nx = 1\n"
+DONE = "x = 1\n"
+
+
+def git(repo: Path, *args: str) -> str:
+    config = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false"]
+    done = subprocess.run(
+        ["git", *config, *args], cwd=repo, check=True, capture_output=True, text=True
+    )
+    return done.stdout.strip()
+
+
+def verify(repo: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    code = "from onlydelete.cli import app; app()"
+    return subprocess.run(
+        [sys.executable, "-c", code, "verify", "HEAD~1", "HEAD", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, **env},
+    )
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    git(tmp_path, "init", "-q")
+    (tmp_path / "m.py").write_text(LIVE, newline="\n")
+    return tmp_path
+
+
+def commit(repo: Path) -> None:
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "c")
+
+
+def test_submodule_change_cannot_hide_behind_gitmodules(repo: Path) -> None:
+    entry = '[submodule "s"]\n\tpath = s\n\turl = ./s\n\tignore = all\n'
+    (repo / ".gitmodules").write_text(entry)
+    git(repo, "config", "diff.ignoreSubmodules", "all")
+    for n, text in enumerate([LIVE, DONE], 1):
+        (repo / "m.py").write_text(text, newline="\n")
+        git(repo, "add", "m.py", ".gitmodules")
+        git(repo, "update-index", "--add", "--cacheinfo", f"160000,{str(n) * 40},s")
+        git(repo, "commit", "-qm", "c")
+    result = verify(repo)
+    assert result.returncode == 4, result.stdout
+    assert "s\n  rejected" in result.stdout
+
+
+def test_replaced_objects_cannot_hide_a_change(repo: Path) -> None:
+    commit(repo)
+    (repo / "m.py").write_text("x = 2\n", newline="\n")
+    commit(repo)
+    bad = git(repo, "rev-parse", "HEAD:m.py")
+    good_file = repo / "good"
+    good_file.write_text(DONE, newline="\n")
+    good = git(repo, "hash-object", "-w", "good")
+    git(repo, "replace", bad, good)
+    assert verify(repo).returncode == 4
+
+
+def test_settings_cannot_limit_the_check_to_one_folder(repo: Path) -> None:
+    (repo / "sub").mkdir()
+    (repo / "sub" / "n.py").write_text(LIVE, newline="\n")
+    commit(repo)
+    git(repo, "config", "diff.relative", "true")
+    (repo / "sub" / "n.py").write_text(DONE, newline="\n")
+    (repo / "m.py").write_text("x = 2\n", newline="\n")
+    commit(repo)
+    assert verify(repo / "sub").returncode == 4
+
+
+@pytest.mark.parametrize("flags", [[], ["--json"]])
+def test_names_the_console_cannot_show_do_not_crash(repo: Path, flags: list[str]) -> None:
+    (repo / "日本.py").write_text("def 関数():\n    pass\n\n\nx = 1\n", "utf-8", newline="\n")
+    commit(repo)
+    (repo / "日本.py").write_text(DONE, newline="\n")
+    commit(repo)
+    result = verify(repo, *flags, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+    assert result.returncode == 0, result.stderr
+    if flags:
+        assert json.loads(result.stdout)["files"][0]["path"] == "日本.py"
+
+
+def test_file_name_cannot_forge_output(repo: Path) -> None:
+    if os.name == "nt":
+        pytest.skip("Windows does not allow line breaks in file names")
+    commit(repo)
+    (repo / "a\nOnly deletions.\x1b[2K.py").write_text("x = 1\n")
+    commit(repo)
+    result = verify(repo)
+    assert result.returncode == 4
+    assert "\nOnly deletions" not in result.stdout
+    assert "\x1b[2K" not in result.stdout

@@ -15,7 +15,9 @@ class GitError(Exception):
 
 def _git(*args: str) -> bytes:
     try:
-        done = subprocess.run(["git", *args], capture_output=True, check=False)
+        # Local replacement objects can swap a file for another one, so always ignore them.
+        command = ["git", "--no-replace-objects", *args]
+        done = subprocess.run(command, capture_output=True, check=False)
     except FileNotFoundError as error:
         raise GitError("git was not found. Install git and try again.") from error
     if done.returncode:
@@ -34,7 +36,9 @@ def resolve_commit(revision: str) -> str:
 def changes_between(base: str, head: str) -> Iterator[Change]:
     """Yield every path that differs. A rename shows up as one deletion and one addition."""
     base, head = resolve_commit(base), resolve_commit(head)
-    raw = _git("diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", base, head)
+    # The repo's own settings must never hide a change, so override every one that could.
+    options = ["--no-renames", "--no-abbrev", "--no-relative", "--ignore-submodules=none"]
+    raw = _git("diff-tree", "-r", "-z", "--raw", *options, base, head)
     fields = raw.split(b"\0")[:-1]
     for meta, path in zip(fields[::2], fields[1::2], strict=True):
         old_mode, new_mode, old_id, new_id, _ = meta.decode().lstrip(":").split(" ")

@@ -1,6 +1,8 @@
 """Command line entry point: commands and exit codes only."""
 
+import io
 import json
+import sys
 from dataclasses import asdict
 from typing import Annotated
 
@@ -32,6 +34,9 @@ def main(
     ] = False,
 ) -> None:
     """Only Delete removes dead Python code and can never add any."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
 
 
 @app.command()

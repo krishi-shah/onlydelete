@@ -112,7 +112,7 @@ def test_removes_whole_import_and_whole_line_names() -> None:
     ("source", "names", "reason"),
     [
         ("class A:\n    def a(self):\n        pass\n", ["A.a"], "empty"),
-        ("try:\n    import a\nexcept ImportError:\n    a = None\n", ["a"], "empty"),
+        ("try:\n    import a\nexcept ImportError:\n    a = None\n", ["a"], "try"),
         ("if x:\n    y = 1\nelse:\n    def f(): pass\n", ["f"], "empty"),
         ("import a; import b\n", ["a", "b"], "shares a line"),
         ("def f(): pass; x = 1\nif x: import a\n", ["a"], "shares a line"),

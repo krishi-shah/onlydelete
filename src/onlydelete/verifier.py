@@ -7,17 +7,21 @@ is rejected. It then compares the meaning of what is left, using the syntax tree
 """
 
 import ast
+import hashlib
 import io
 import tokenize
 import warnings
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
+from typing import Literal
 
 from onlydelete.models import Candidate
 
 _REGULAR_FILES = {"100644", "100755"}
+_SEARCH_LIMIT = 1_000_000
 _Definition = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
 _Key = tuple[str, str, int]
+_Move = Literal["copied", "cut", "skipping"]
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,16 @@ class _Unit:
     label: RemovedUnit
     starts: tuple[int, ...]  # lines where a cut may begin, counted from 0
     stops: tuple[int, ...]  # lines where the file may resume after the cut
+    takes_blanks: bool = True  # blank lines beside the unit may go with it
+
+
+@dataclass(frozen=True)
+class _Step:
+    """One point of the search: `old` lines read, `new` lines explained, and the last move."""
+
+    old: int
+    new: int
+    move: _Move
 
 
 class _Rejected(Exception):
@@ -88,20 +102,29 @@ def verify_file(
         return FileReport(path)
     allowed = None
     if approved is not None:
-        allowed = {(c.kind, c.qualname, c.start_line) for c in approved if c.path == path}
+        digest = hashlib.sha256(before).hexdigest()
+        allowed = {
+            (c.kind, c.qualname, c.start_line)
+            for c in approved
+            if c.path == path and c.file_sha256 == digest
+        }
     try:
         if _encoding(before) != _encoding(after):
             raise _Rejected("the file encoding changed")
+        if after.startswith(b"#!") and not before.startswith(b"#!"):
+            raise _Rejected("a comment would move to the top and become a shebang")
         old, new = _parse(before, "original"), _parse(after, "new")
-        units = [u for u in _units(old, before) if allowed is None or allowed.issuperset(u.keys)]
-        cuts = _explain(before.splitlines(keepends=True), after.splitlines(keepends=True), units)
+        layout = _Layout(old, before)
+        units = [u for u in _units(old, layout) if allowed is None or allowed.issuperset(u.keys)]
+        lines_before, lines_after = before.splitlines(True), after.splitlines(True)
+        cuts = _explain(lines_before, lines_after, units, layout.blanks)
         _compare_meaning(old, new, cuts)
     except _Rejected as error:
         return FileReport(path, (str(error),))
     except RecursionError:
         return FileReport(path, ("the file is nested too deeply to check",))
-    lines = len(before.splitlines()) - len(after.splitlines())
-    return FileReport(path, (), tuple(u.label for u in cuts), lines)
+    removed = len(lines_before) - len(lines_after)
+    return FileReport(path, (), tuple(u.label for u in cuts), removed)
 
 
 def _encoding(data: bytes) -> str:
@@ -124,52 +147,65 @@ def _parse(data: bytes, which: str) -> ast.Module:
         raise _Rejected(f"the {which} file does not parse: {error}") from error
 
 
-def _explain(old: list[bytes], new: list[bytes], units: list[_Unit]) -> list[_Unit]:
+def _explain(
+    old: list[bytes], new: list[bytes], units: list[_Unit], blanks: frozenset[int]
+) -> list[_Unit]:
     """Find units whose removal turns `old` into `new`, or reject.
 
-    `reached[i]` holds every position in `new` that can be reached after reading `i` old lines,
-    and how it was reached. A line is either copied exactly or skipped as part of a unit.
+    Every old line is either copied exactly or skipped. Only whole units may be skipped, and blank
+    lines that touch one: after "cut" they may follow, and "skipping" has to end in a cut.
     """
-    begins: dict[int, list[tuple[int, _Unit]]] = {}
+    begins: dict[int, list[_Unit]] = {}
     for unit in units:
         for start in unit.starts:
-            begins.setdefault(start, []).extend((stop, unit) for stop in unit.stops)
+            begins.setdefault(start, []).append(unit)
 
     surplus = len(old) - len(new)
-    reached: list[dict[int, tuple[int, int, _Unit | None]]] = [{} for _ in range(len(old) + 1)]
-    reached[0][0] = (-1, -1, None)
+    origin: dict[_Step, tuple[_Step, _Unit | None]] = {}
+    waiting: list[list[_Step]] = [[] for _ in range(len(old) + 1)]
+    first = _Step(0, 0, "copied")
+    waiting[0].append(first)
     furthest = 0
-    for i in range(len(old)):
-        for j in reached[i]:
+
+    def reach(step: _Step, source: _Step, unit: _Unit | None) -> None:
+        if step.old - step.new <= surplus and step not in origin:
+            origin[step] = (source, unit)
+            waiting[step.old].append(step)
+            if len(origin) > _SEARCH_LIMIT:
+                raise _Rejected("the file repeats itself too much to check")
+
+    for i, line in enumerate(old):
+        for step in waiting[i]:
+            j = step.new
             furthest = max(furthest, j)
-            if j < len(new) and old[i] == new[j]:
-                reached[i + 1].setdefault(j + 1, (i, j, None))
-            for stop, unit in begins.get(i, ()):
-                if stop - j <= surplus:
-                    reached[stop].setdefault(j, (i, j, unit))
-    if len(new) not in reached[len(old)]:
-        furthest = max(furthest, *reached[len(old)], 0)
+            if step.move != "skipping" and j < len(new) and line == new[j]:
+                reach(_Step(i + 1, j + 1, "copied"), step, None)
+            if i in blanks:
+                move: _Move = "cut" if step.move == "cut" else "skipping"
+                reach(_Step(i + 1, j, move), step, None)
+            for unit in begins.get(i, ()):
+                if unit.takes_blanks or step.move != "skipping":
+                    for stop in unit.stops:
+                        move_after: _Move = "cut" if unit.takes_blanks else "copied"
+                        reach(_Step(stop, j, move_after), step, unit)
+
+    ends = [s for s in waiting[len(old)] if s.new == len(new) and s.move != "skipping"]
+    if not ends:
+        furthest = max([furthest, *(s.new for s in waiting[len(old)])])
         raise _Rejected(
             f"more than whole deletions: no set of allowed removals explains the new file "
             f"at or before line {min(furthest + 1, max(len(new), 1))}"
         )
-
-    cuts = []
-    i, j = len(old), len(new)
-    while i > 0:
-        i, j, cut = reached[i][j]
+    cuts, step = [], ends[0]
+    while step != first:
+        step, cut = origin[step]
         if cut is not None:
             cuts.append(cut)
     return cuts[::-1]
 
 
-def _units(tree: ast.Module, data: bytes) -> Iterator[_Unit]:
+def _units(tree: ast.Module, layout: "_Layout") -> Iterator[_Unit]:
     """Yield every whole unit in the original file that a deletion may skip."""
-    try:
-        tokens = list(tokenize.tokenize(io.BytesIO(data).readline))
-    except (tokenize.TokenError, SyntaxError) as error:
-        raise _Rejected(f"the original file cannot be read as tokens: {error}") from error
-    layout = _Layout(tokens, len(data.splitlines()))
     for node, scope, in_class in _definitions(tree, "", False):
         if isinstance(node, _Definition):
             name = scope + node.name
@@ -193,16 +229,15 @@ def _import_units(node: ast.Import | ast.ImportFrom, layout: "_Layout") -> Itera
     bound = [(a, a.asname or a.name, a.lineno, a.end_lineno or a.lineno) for a in node.names]
     last = node.end_lineno or node.lineno
     if layout.is_alone(node.lineno, last) and layout.split.isdisjoint({node.lineno, last}):
-        starts, stops = layout.edges(node.lineno, last, node.col_offset)
         label = RemovedUnit("import", ", ".join(b[1] for b in bound), node.lineno, last)
         keys = tuple(("import", name, line) for _, name, line, _ in bound)
-        yield _Unit((node,), keys, label, starts, stops)
+        yield _Unit((node,), keys, label, (node.lineno - 1,), (last,))
     for alias, name, first, end in bound:
         # Lines shared with the keyword, a bracket or another name are never a unit.
         others = {n for a, _, lo, hi in bound if a is not alias for n in range(lo, hi + 1)}
         if layout.holds_only_a_name(first, end) and others.isdisjoint(range(first, end + 1)):
             label = RemovedUnit("import", name, first, end)
-            yield _Unit((alias,), (("import", name, first),), label, (first - 1,), (end,))
+            yield _Unit((alias,), (("import", name, first),), label, (first - 1,), (end,), False)
 
 
 def _definitions(
@@ -222,8 +257,13 @@ def _definitions(
 class _Layout:
     """What sits on each line, read from tokens rather than from columns in the syntax tree."""
 
-    def __init__(self, tokens: list[tokenize.TokenInfo], total: int) -> None:
-        self.total = total
+    def __init__(self, tree: ast.Module, data: bytes) -> None:
+        try:
+            tokens = list(tokenize.tokenize(io.BytesIO(data).readline))
+        except (tokenize.TokenError, SyntaxError) as error:
+            raise _Rejected(f"the original file cannot be read as tokens: {error}") from error
+        code = tree.body[1:] if ast.get_docstring(tree, clean=False) is not None else tree.body
+        self.first_code = code[0].lineno if code else 0
         self.comment_column: dict[int, int] = {}
         self.begins: set[int] = set()  # a logical line starts here
         self.ends: set[int] = set()  # a logical line ends here
@@ -251,6 +291,8 @@ class _Layout:
                 self.names.setdefault(line, []).append(token.string)
                 if token.string == ";":
                     self.split.add(line)
+        total = len(data.splitlines())
+        self.blanks = frozenset(n for n in range(total) if n + 1 not in self.used)
 
     def is_alone(self, first: int, last: int) -> bool:
         """True if whole logical lines fill these lines.
@@ -269,30 +311,15 @@ class _Layout:
         )
 
     def edges(self, first: int, last: int, column: int) -> tuple[tuple[int, ...], tuple[int, ...]]:
-        """A cut may also take the comments that belong to the unit, and blank lines beside it."""
-        tops, bottoms = [first], [last]
-        top = first
+        """A cut may also take the comments that belong to a function or class."""
+        top, bottom = first, last
         while self.comment_column.get(top - 1) == column:
             top -= 1
-        if 2 < top < first:  # a block at the top of the file is a header and has to stay
-            tops.append(top)
-        bottom = last
         while self.comment_column.get(bottom + 1, -1) > column:
             bottom += 1
-        if bottom > last:
-            bottoms.append(bottom)
-        starts, stops = [], []
-        for line in tops:
-            starts.append(line - 1)
-            while line > 1 and line - 1 not in self.used:
-                line -= 1
-                starts.append(line - 1)
-        for line in bottoms:
-            stops.append(line)
-            while line < self.total and line + 1 not in self.used:
-                line += 1
-                stops.append(line)
-        return tuple(starts), tuple(stops)
+        if top < self.first_code:  # comments above all code are a header and have to stay
+            top = first
+        return tuple({first - 1, top - 1}), tuple({last, bottom})
 
 
 def _compare_meaning(old: ast.Module, new: ast.Module, cuts: list[_Unit]) -> None:
