@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/status-early%20development-f0883e" alt="Status: early development">
 </p>
 
-Cleanup changes are hard to review, because one edited line can hide among hundreds of deleted ones. Only Delete proves that a change removes whole Python functions, classes, methods or imports, and does nothing else.
+Cleanup changes are hard to review, because one edited line can hide among hundreds of deleted ones. Only Delete proves that a change removes whole Python files, functions, classes, methods, imports or constants, and does nothing else.
 
 Run it on your own machine or as a GitHub Action. It does not matter whether a person, a script or an AI agent wrote the cleanup.
 
@@ -72,7 +72,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      - uses: krishi-shah/onlydelete@v0.1.0
+          persist-credentials: false
+      - uses: krishi-shah/onlydelete@v0.2.0
 ```
 
 The list of removed names appears in the summary of the run. For other events, set the inputs `base` and `head`. If the checkout is not in the workspace folder, set `path`.
@@ -82,25 +83,32 @@ Keep it in a job of its own, so that no code from the pull request runs before i
 ## How it works
 
 1. It reads both versions of every changed file from git. It never runs your code.
-2. It looks for a way to turn the old file into the new one by copying lines byte for byte and skipping whole units. If there is none, the change is rejected.
+2. It looks for a way to turn the old file into the new one by copying lines byte for byte and skipping whole units. If there is none, the change is rejected. A deleted file counts as one whole unit.
 3. It compares the syntax trees and docstrings, so the code that is left must still mean the same.
+4. It checks that a removed name does not fall back to an earlier definition in the same file.
 
-An edited constant, a deleted `not`, an added `pass`, a new file and reformatted code are all rejected. Blank lines beside a removed unit may go with it, and so may the comments that touch a removed function or class.
+An edited constant, a deleted `not`, an added `pass`, a new or renamed file and reformatted code are all rejected. Blank lines beside a removed unit may go with it, and so may the comments that touch a removed function, class or constant.
+
+Step 4 matters because deleting a line can change a value. Without the last line of this file, `TIMEOUT` is 10 again, so that deletion is rejected:
+
+```python
+TIMEOUT = 10
+TIMEOUT = 60
+```
 
 ## Limits
 
-* It does **not** tell you whether the deleted code was unused. Deleting a live security check passes too, if the check is a whole function or method, so read the list of removed names. Static analysis and tests cannot prove that for Python, because reflection, plugins and outside callers can always exist.
-* It rejects some changes that may be fine but that it cannot prove: deleting a whole file, removing a constant, or removing one name from a shared import line.
+* It does **not** tell you whether the deleted code was unused. Deleting a live security check, a setting or a test file passes too, so read the list of removed names. Static analysis and tests cannot prove that for Python, because reflection, plugins and outside callers can always exist.
+* It looks at one file at a time. A removed name can still get a value from elsewhere, for example a method from a base class, or a function from a star import.
+* A constant is one name at the top level of a file that gets plain data, such as `LIMIT = 60 * 60`. Anything that calls a function or reads another name is rejected, and so are class attributes and names such as `__all__`.
+* It rejects some changes that may be fine but that it cannot prove, such as removing one name from a shared import line, or any constant in a file with a star import.
 * It checks Python files only. A change to any other file is rejected.
 
-## What is next
-
-* [ ] Accept the deletion of a whole file
-* [ ] Accept the removal of a constant
+## Scope
 
 Finding dead code is not planned. We built a scanner and tried it on real apps, and too much of what it called dead was in use. The results are in [bench/phase2.md](bench/phase2.md).
 
-[docs/progress.md](docs/progress.md) has the current status, [PLAN.md](PLAN.md) the original design, and [docs/competitors.md](docs/competitors.md) covers similar tools.
+[docs/competitors.md](docs/competitors.md) covers similar tools.
 
 ## Development
 

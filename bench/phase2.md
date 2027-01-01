@@ -1,6 +1,6 @@
 # Phase 2 decision: no go
 
-The rule was set in PLAN.md before any scan. Go only if at least 80% of the candidates look truly dead, **and** at least 3 of 5 apps have 100 or more removable lines. The apps and commits in [repos.toml](repos.toml) were committed before the first scan.
+The rule was set before any scan. Go only if at least 80% of the candidates look truly dead, **and** at least 3 of 5 apps have 100 or more removable lines. The apps and commits in [repos.toml](repos.toml) were committed before the first scan.
 
 ## Result after one round of work on the gates
 
