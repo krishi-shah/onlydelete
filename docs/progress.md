@@ -64,6 +64,18 @@ Known and accepted: `verify` proves that whole units were deleted, not that they
 
 The plan allows one round of work on the gates after a miss. That round is used.
 
-### Next
+### Decision
 
-A decision by the owner. PLAN.md names two ways on: make `onlydelete verify` a small tool of its own, or move to another idea.
+The owner chose to make `onlydelete verify` the whole product, which is one of the two ways on that PLAN.md names.
+
+## Verify as the product
+
+| Step | Status | Evidence |
+| --- | --- | --- |
+| GitHub Action | Built, not yet tried on a real pull request | `action.yml` and `tests/integration/test_github_action.py`. A CI job runs it on Linux and Windows. |
+| Accept the deletion of a whole file | Not started | |
+| Accept the removal of a constant | Not started | |
+
+### Found while building the Action
+
+On Windows, `verify` ran a `git.exe` from the repo it was checking, because Windows looks in the current folder first. A repo could fake its own result that way, or run any program. Git is now only taken from the full paths in PATH. `test_a_git_program_inside_the_repo_is_never_run` covers it.

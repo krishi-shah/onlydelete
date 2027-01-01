@@ -4,15 +4,15 @@ build-backend = "hatchling.build"
 
 [project]
 name = "onlydelete"
-version = "0.0.1"
-description = "Removes dead Python code and can never add any."
+version = "0.1.0"
+description = "Proves that a cleanup of Python code only deletes."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Krishi Shah" }]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-labelledby="title desc">
   <title id="title">Only Delete</title>
-  <desc id="desc">Removes dead Python code and can never add any. A code sample shows an unused function being removed, with zero lines added.</desc>
+  <desc id="desc">Proof that a Python cleanup only deletes code. A code sample shows an unused function being removed, with zero lines added.</desc>
   <style>
     .sans { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
     .code { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace; font-size: 20px; }
@@ -12,8 +12,8 @@
   <rect x="0.75" y="0.75" width="1278.5" height="358.5" rx="19.25" fill="none" stroke="#30363d" stroke-width="1.5"/>
 
   <text x="68" y="172" class="sans" font-size="82" font-weight="700" fill="#f0f6fc" letter-spacing="-2">Only Delete</text>
-  <text x="72" y="226" class="sans" font-size="27" fill="#c9d1d9">Removes dead Python code.</text>
-  <text x="72" y="262" class="sans" font-size="27" fill="#c9d1d9">Can never add any.</text>
+  <text x="72" y="226" class="sans" font-size="27" fill="#c9d1d9">Proof that a Python cleanup</text>
+  <text x="72" y="262" class="sans" font-size="27" fill="#c9d1d9">only deletes code.</text>
 
   <g transform="translate(704 48)">
     <rect width="504" height="264" rx="12" fill="#161b22" stroke="#30363d"/>

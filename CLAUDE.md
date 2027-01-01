@@ -1,6 +1,6 @@
 # Only Delete
 
-Python CLI that removes dead code and can never add any. PLAN.md is the source of truth.
+Python CLI and GitHub Action that prove a cleanup only deletes code. PLAN.md is the original design. The note at its top says what changed.
 
 ## Rules
 * When unsure whether code is used, keep it. A wrong deletion is the worst bug we can ship.

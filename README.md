@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="Only Delete: removes dead Python code, can never add any" width="100%">
+  <img src="docs/assets/banner.svg" alt="Only Delete: proof that a Python cleanup only deletes code" width="100%">
 </p>
 
 <p align="center">
@@ -11,8 +11,7 @@
 
 Cleanup changes are hard to review, because one edited line can hide among hundreds of deleted ones. Only Delete proves that a change removes whole Python functions, classes, methods or imports, and does nothing else.
 
-> [!NOTE]
-> `onlydelete verify` works today. Finding and deleting dead code for you is not built yet. See the [roadmap](#roadmap).
+Run it on your own machine or as a GitHub Action. It does not matter whether a person, a script or an AI agent wrote the cleanup.
 
 ## Quick start
 
@@ -43,15 +42,42 @@ Only deletions. Lines removed: 24. Added lines: 0
 
 The two commits are compared directly. If `main` has moved on since the branch started, use the commit where they split, which `git merge-base main my-cleanup-branch` prints.
 
-### Use it in CI
-
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Only whole units were deleted, or nothing changed |
-| 2 | Bad usage, such as an unknown commit |
+| 2 | The check could not run, for example because of an unknown commit |
 | 4 | The change does something else |
 
 Add `--json` for a result that scripts can read.
+
+## Use it on pull requests
+
+Save this as `.github/workflows/only-delete.yml`. It checks every pull request that has the label `cleanup`:
+
+```yaml
+name: Only Delete
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  only-delete:
+    if: contains(github.event.pull_request.labels.*.name, 'cleanup')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: krishi-shah/onlydelete@v0.1.0
+```
+
+The list of removed names appears in the summary of the run. For other events, set the inputs `base` and `head`. If the checkout is not in the workspace folder, set `path`.
+
+Keep it in a job of its own, so that no code from the pull request runs before it. A pull request can also change the workflow file itself, so look at any change under `.github` by hand.
 
 ## How it works
 
@@ -67,16 +93,14 @@ An edited constant, a deleted `not`, an added `pass`, a new file and reformatted
 * It rejects some changes that may be fine but that it cannot prove: deleting a whole file, removing a constant, or removing one name from a shared import line.
 * It checks Python files only. A change to any other file is rejected.
 
-## Roadmap
+## What is next
 
-* [x] **Verifier:** prove that a change only deletes
-* [x] **Engine:** remove whole units without rewriting a line (internal for now)
-* [ ] **Detection:** find dead code, and keep anything in doubt
-* [ ] **Test your tests:** break nearby live code in a throwaway copy to see whether the suite notices. This is a small form of mutation testing, an established idea.
-* [ ] **Undo:** one commit per deletion, each with its evidence
-* [ ] **Claude Code plugin**
+* [ ] Accept the deletion of a whole file
+* [ ] Accept the removal of a constant
 
-The full design is in [PLAN.md](PLAN.md), the current status is in [docs/progress.md](docs/progress.md), and [docs/competitors.md](docs/competitors.md) covers similar tools.
+Finding dead code is not planned. We built a scanner and tried it on real apps, and too much of what it called dead was in use. The results are in [bench/phase2.md](bench/phase2.md).
+
+[docs/progress.md](docs/progress.md) has the current status, [PLAN.md](PLAN.md) the original design, and [docs/competitors.md](docs/competitors.md) covers similar tools.
 
 ## Development
 

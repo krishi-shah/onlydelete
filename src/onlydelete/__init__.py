@@ -1,4 +1,4 @@
-"""Only Delete removes dead Python code and can never add any."""
+"""Only Delete proves that a cleanup of Python code only deletes."""
 
 from importlib.metadata import version
 

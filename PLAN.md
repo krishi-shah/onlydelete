@@ -2,6 +2,8 @@
 
 > The AI that makes your codebase smaller.
 
+> **Direction changed on 31 December 2026.** Phase 2 was a no go, so Only Delete does not find or delete dead code. `onlydelete verify` is now the whole product, as a command and as a GitHub Action. Section 5 still describes the verifier. Everything about detection, sabotage, undo, reports and the plugin is kept only as a record. See [docs/progress.md](docs/progress.md).
+
 **Owner:** Krishi Shah
 **Target:** a public, MIT licensed Python CLI plus a Claude Code plugin
 **Version 1 scope:** Python projects that use pytest and git
