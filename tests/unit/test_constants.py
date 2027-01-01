@@ -144,11 +144,13 @@ def test_changing_the_value_is_still_an_edit() -> None:
     assert problems("X = [\n    1,\n    2,\n]\n", "X = [\n    1,\n]\n")
 
 
-def test_strict_mode_never_allows_a_constant() -> None:
-    before = b"import a\nX = 1\nb()\n"
-    approved = candidates_in("m.py", before)
-    assert verify_file("m.py", before, b"X = 1\nb()\n", approved).problems == ()
-    assert verify_file("m.py", before, b"b()\n", approved).problems
+def test_strict_mode_only_allows_the_constant_that_was_approved() -> None:
+    before = b"import a\nX = 1\nY = 2\nb()\n"
+    a, x, y = candidates_in("m.py", before)
+    assert verify_file("m.py", before, b"X = 1\nY = 2\nb()\n", [a]).problems == ()
+    assert verify_file("m.py", before, b"Y = 2\nb()\n", [a]).problems
+    assert verify_file("m.py", before, b"Y = 2\nb()\n", [a, y]).problems
+    assert verify_file("m.py", before, b"Y = 2\nb()\n", [a, x]).problems == ()
 
 
 STATEMENTS = [

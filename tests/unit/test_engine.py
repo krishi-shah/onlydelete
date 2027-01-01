@@ -147,7 +147,7 @@ def test_never_offers_future_or_star_imports() -> None:
 
 def test_refuses_stale_unparsable_bom_and_old_mac_files() -> None:
     source = b"def f():\n    pass\nx = 1\n"
-    [found] = candidates_in("m.py", source)
+    found, _ = candidates_in("m.py", source)
     assert "changed" in delete(source + b"y = 2\n", [found]).refused[0].reason
     bad = b"def f(:\n"
     stale = replace(found, file_sha256=__import__("hashlib").sha256(bad).hexdigest())
@@ -158,7 +158,7 @@ def test_refuses_stale_unparsable_bom_and_old_mac_files() -> None:
 
 def test_unknown_and_unsupported_candidates_are_refused() -> None:
     source = b"def f():\n    pass\nx = 1\n"
-    [found] = candidates_in("m.py", source)
+    found, _ = candidates_in("m.py", source)
     for wrong in (replace(found, start_line=2), replace(found, kind="package")):
         result = delete(source, [wrong])
         assert result.source == source

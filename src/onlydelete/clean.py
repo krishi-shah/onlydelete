@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 from onlydelete.config import Config
+from onlydelete.detect.constants import unused_constants
 from onlydelete.detect.files import Files, may_be_cleaned
 from onlydelete.detect.graph import scan_project
 from onlydelete.detect.imports import unused_imports
@@ -109,9 +110,11 @@ def _python_round(work: _Work, config: Config, kept: list[Item]) -> list[Item]:
     project = read_project(files, config)
     scan = scan_project(project)
     by_path: dict[str, list[Candidate]] = {}
-    for candidate in (*(f.candidate for f in scan.passed), *unused_imports(project, files)):
+    constants, in_doubt = unused_constants(project, files)
+    found = [*(f.candidate for f in scan.passed), *unused_imports(project, files), *constants]
+    for candidate in found:
         by_path.setdefault(candidate.path, []).append(candidate)
-    results = {path: delete(files.contents[path], found) for path, found in by_path.items()}
+    results = {path: delete(files.contents[path], chosen) for path, chosen in by_path.items()}
     for path, result in results.items():
         # The engine made this change. The verifier shares no code with it and has to agree.
         if verify_file(path, files.contents[path], result.source, result.deleted).problems:
@@ -122,10 +125,8 @@ def _python_round(work: _Work, config: Config, kept: list[Item]) -> list[Item]:
         deleted += [
             Item(path, work.line(path, c.start_line), c.kind, c.qualname) for c in result.deleted
         ]
-    for finding in scan.kept:
-        c = finding.candidate
-        line = work.line(c.path, c.start_line)
-        kept.append(Item(c.path, line, c.kind, c.qualname, finding.result.detail))
+    for c, reason in (*((f.candidate, f.result.detail) for f in scan.kept), *in_doubt):
+        kept.append(Item(c.path, work.line(c.path, c.start_line), c.kind, c.qualname, reason))
     for path, result in results.items():
         if result.deleted:
             work.replace(path, result.source, result.cut)

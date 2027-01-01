@@ -79,7 +79,7 @@ class Module:
         """Where these names are written. A later round asks for fewer names, never for new ones."""
         if not names <= self._searched:
             self._searched, self._mentions = names, {}
-            if not names.isdisjoint(_words_in(self.source)):
+            if not names.isdisjoint(words_in(self.source)):
                 _record_mentions(self, names, self._mentions)
         return self._mentions
 
@@ -148,7 +148,7 @@ def read_project(files: Files, config: Config) -> Project:
     names = frozenset(unit.name for module in modules for unit in module.units)
     project = Project(config, modules, {}, [], texts)
     for path, data in texts.items():
-        for word in names & _words_in(data):
+        for word in names & words_in(data):
             project.mentions.setdefault(word, []).append(Mention(path, None, None))
     for module in modules:
         for word, mentions in module.mentions(names).items():
@@ -161,7 +161,7 @@ def read_project(files: Files, config: Config) -> Project:
 
 
 @lru_cache(maxsize=50_000)
-def _words_in(data: bytes) -> frozenset[str]:
+def words_in(data: bytes) -> frozenset[str]:
     return frozenset(WORD.findall(data.decode("utf-8", "replace")))
 
 

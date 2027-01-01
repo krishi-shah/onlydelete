@@ -10,7 +10,7 @@ import socketserver
 import threading
 from collections.abc import Callable, Collection
 
-from onlydelete.detect.files import ON_PURPOSE
+from onlydelete.detect.files import ON_PURPOSE, with_comments_above
 from onlydelete.detect.project import Definition, Mention, Module, Project, Unit
 from onlydelete.models import GateResult
 
@@ -114,7 +114,7 @@ class Gates:
     def _convention(self, unit: Unit) -> str | None:
         name, module = unit.name, unit.module
         first, last = unit.candidate.start_line, unit.candidate.end_line
-        if ON_PURPOSE.search(b"\n".join(module.source.splitlines()[max(0, first - 2) : last])):
+        if ON_PURPOSE.search(with_comments_above(module.source, first, last)):
             return "a comment says that it is there on purpose"
         if any(name in m.exported for m in self.project.modules):
             return "it is listed in __all__"
@@ -132,7 +132,7 @@ class Gates:
             return f"the decorator {decorator} may register it"
         if module.dynamic:
             return "its module is used in a way that can look up names at run time"
-        if not module.imported and not _is_started_by_itself(module):
+        if not module.imported and not is_started_by_itself(module):
             return "nothing in the project imports this file, so a tool may load it"
         if self.project.config.is_library and not any(
             u.name.startswith("_")
@@ -213,7 +213,7 @@ class Gates:
         return family, None
 
 
-def _is_started_by_itself(module: Module) -> bool:
+def is_started_by_itself(module: Module) -> bool:
     """True for a script, which is run as a whole and rarely loaded by name."""
     return any(
         isinstance(node, ast.If) and "__name__" in ast.unparse(node.test)

@@ -1,6 +1,7 @@
 """Performs deletions. It only ever cuts whole lines, and it refuses whenever it is unsure."""
 
 import ast
+import builtins
 import codecs
 import hashlib
 import io
@@ -10,11 +11,17 @@ import warnings
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cached_property, lru_cache
 
 from onlydelete.models import Candidate, Kind
 
 _LINE = re.compile(rb"[^\n]*\n|[^\n]+")
+_WORD = re.compile(r"[^\W\d]\w*")
+_PLAIN_DATA = (
+    ast.Constant | ast.Tuple | ast.List | ast.Set | ast.Dict | ast.UnaryOp | ast.BinOp
+    | ast.unaryop | ast.operator | ast.expr_context
+)  # fmt: skip
+_PLAIN_TYPE = _PLAIN_DATA | ast.Name | ast.Attribute | ast.Subscript
 _AFTER_NAME = re.compile(rb"\s*(,?)\s*(?:#.*)?")
 
 
@@ -30,6 +37,9 @@ class Deletion:
     deleted: tuple[Candidate, ...]
     refused: tuple[Refusal, ...]
     cut: frozenset[int] = frozenset()
+
+
+_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 
 class _Unreadable(Exception):
@@ -107,6 +117,9 @@ class _Source:
                             yield _Unit(
                                 "import", bound, first, last, child, value, owner, ancestors, alias
                             )
+                elif owner is self.tree and (constant := _constant_name(child)):
+                    first, last = child.lineno, _end(child)
+                    yield _Unit("constant", constant, first, last, child, value, owner, ancestors)
                 yield from self._walk(child, inner, inner_class, (*ancestors, child))
 
     def owns_its_lines(self, unit: _Unit) -> bool:
@@ -140,6 +153,14 @@ class _Source:
             and not self._continues(unit.first)
         )
 
+    @cached_property
+    def words(self) -> Counter[str]:
+        return Counter(word for line in self.utf8 for word in _WORD.findall(line.decode()))
+
+    @cached_property
+    def has_star_import(self) -> bool:
+        return any(isinstance(n, ast.alias) and n.name == "*" for n in ast.walk(self.tree))
+
     def _continues(self, line: int) -> bool:
         return line > 1 and self.utf8[line - 2].rstrip(b"\r\n").endswith(b"\\")
 
@@ -153,6 +174,24 @@ def _parse(data: bytes) -> ast.Module:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # the project's own syntax warnings are not ours to show
         return ast.parse(data)
+
+
+def _constant_name(stmt: ast.stmt) -> str | None:
+    """The name, if the statement only gives plain data to one name."""
+    types: list[ast.AST] = []
+    if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+        target = stmt.targets[0]
+    elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+        target, types = stmt.target, list(ast.walk(stmt.annotation))
+    else:
+        return None
+    assert stmt.value is not None
+    plain = all(isinstance(part, _PLAIN_DATA) for part in ast.walk(stmt.value))
+    if not isinstance(target, ast.Name) or not plain:
+        return None
+    if re.fullmatch(r"__.*__", target.id) or not all(isinstance(t, _PLAIN_TYPE) for t in types):
+        return None
+    return target.id
 
 
 def _encoding(data: bytes) -> str:
@@ -193,7 +232,7 @@ def definitions_in(
     except _Unreadable:
         return None
     found = zip(_candidates(path, source, parsed), parsed.units, strict=True)
-    return parsed.tree, [(c, unit.stmt) for c, unit in found if unit.alias is None]
+    return parsed.tree, [(c, unit.stmt) for c, unit in found if isinstance(unit.stmt, _DEFINITIONS)]
 
 
 def _candidates(path: str, source: bytes, parsed: _Source) -> list[Candidate]:
@@ -357,6 +396,8 @@ def _reason_to_keep(parsed: _Source, unit: _Unit, whole: set[ast.stmt]) -> str |
         return "the line starts with a byte order mark"
     if _brings_back_another(parsed, unit, whole):
         return "an earlier definition of the same name would take its place"
+    if unit.kind == "constant" and (reason := _constant_has_to_stay(parsed, unit)):
+        return reason
     rest = [stmt for stmt in unit.block if stmt not in whole]
     if not rest and not isinstance(unit.owner, ast.Module):
         return "the block around it would be left empty"
@@ -365,6 +406,17 @@ def _reason_to_keep(parsed: _Source, unit: _Unit, whole: set[ast.stmt]) -> str |
     )
     if holds_docstring and rest and rest[0] is not unit.block[0] and _is_string(rest[0]):
         return "the text after it would turn into a docstring"
+    return None
+
+
+def _constant_has_to_stay(parsed: _Source, unit: _Unit) -> str | None:
+    if parsed.words[unit.qualname] != 1:
+        return "its name is written again in this file"
+    if parsed.has_star_import or hasattr(builtins, unit.qualname):
+        return "its name could get another value"
+    below = unit.block[unit.block.index(unit.stmt) + 1 :]
+    if below and _is_string(below[0]):
+        return "the text below it describes it"
     return None
 
 

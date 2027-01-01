@@ -104,9 +104,9 @@ def test_codecs_that_hide_line_breaks_cannot_fool_the_verifier(codec: str) -> No
 
 def test_strict_mode_rejects_approval_for_another_version_of_the_file() -> None:
     before = b"def f():\n    return 'new and live'\nx = 1\n"
-    [old] = candidates_in("m.py", b"def f():\n    return 'old and dead'\nx = 1\n")
+    old, _ = candidates_in("m.py", b"def f():\n    return 'old and dead'\nx = 1\n")
     assert verify_file("m.py", before, b"x = 1\n", [old]).problems
-    [current] = candidates_in("m.py", before)
+    current, _ = candidates_in("m.py", before)
     assert verify_file("m.py", before, b"x = 1\n", [current]).problems == ()
     assert verify_file("m.py", before, b"x = 1\n", [replace(current, path="n.py")]).problems
 
