@@ -53,7 +53,7 @@ git restore :/
 
 | Language | Unused code that it finds |
 | --- | --- |
-| Python | Functions, classes, methods, imports |
+| Python | Functions, classes, methods, constants, imports |
 | JavaScript, TypeScript | Functions, classes, types, constants, private methods, imports |
 | Go | Functions, types, constants, private methods, and the imports that are left over |
 | Rust | Functions, methods, types, constants |
@@ -67,7 +67,7 @@ git restore :/
 
 Code counts as unused if its name is written nowhere else in the project. A name in a comment, a string, a template or a settings file counts as a use. For code that only its own file can reach, uses in that file count, and so do names in quotes anywhere else. Code that is only used by other unused code goes too.
 
-When something could still use the code without writing its name, it stays. Examples are code with a decorator or an annotation, the public names of a library, plugins, tests, generated files, and anything that a comment calls deprecated. To see what stayed and why, add `--dry-run --json`.
+When something could still use the code without writing its name, it stays. Examples are code with a decorator or an annotation, the public names of a library, plugins, tests, generated files, the constants in Python settings files, and anything that a comment calls deprecated. To see what stayed and why, add `--dry-run --json`.
 
 To keep more, add this to `pyproject.toml`, or put the two settings into a file named `onlydelete.toml`:
 
@@ -130,7 +130,7 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: krishi-shah/onlydelete@v0.6.1
+      - uses: krishi-shah/onlydelete@v0.7.0
 ```
 
 The list of removed names appears in the summary of the run. For other events, set the inputs `base` and `head`. If the checkout is not in the workspace folder, set `path`.

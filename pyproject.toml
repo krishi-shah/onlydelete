@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "onlydelete"
-version = "0.6.1"
+version = "0.7.0"
 description = "Deletes unused code, and proves that a cleanup only deletes."
 readme = "README.md"
 requires-python = ">=3.11"

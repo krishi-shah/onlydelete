@@ -24,10 +24,19 @@ The rules were finished before these projects were tried. All of them were run w
 | pocketbase/pocketbase | 7f2773e | 1 | 1 | 0 |
 | gotify/server | 7a747e8 | 0 | 0 | 0 |
 | pi-hole/pi-hole | f961c0b | 0 | 0 | 0 |
+| httpie/cli | 5b604c3 | 17 | 166 | 0 |
+| Flexget/Flexget | 69df072 | 15 | 132 | 0 |
+| pretix/pretix | 8dcb625 | 7 | 98 | 0 |
+| beetbox/beets | 675c129 | 2 | 16 | 0 |
+| sabnzbd/sabnzbd | b3b65b9 | 1 | 5 | 0 |
+| zulip/zulip-terminal | 262087d | 1 | 9 | 0 |
+| maxtepkeev/architect | 75c18ac | 0 | 0 | 0 |
 
-After the cleanup of memos, `tsc` accepts its web app, and `go vet` accepts the changed Go packages and the API server that uses them. The other projects were not compiled.
+After the cleanup of memos, `tsc` accepts its web app, and `go vet` accepts the changed Go packages and the API server that uses them. The other projects were not compiled. In the last seven, which are Python projects, Ruff finds no new undefined name after the cleanup.
 
-For each deletion we searched the whole project for the name. Wrong means that something in the project still uses it. Use from outside the project cannot be seen this way. Sixteen projects are a small sample, so this is not an accuracy figure.
+Python constants are new in version 0.7.0. Only the last seven projects were tried with them.
+
+For each deletion we searched the whole project for the name. Wrong means that something in the project still uses it. Use from outside the project cannot be seen this way. Twenty three projects are a small sample, so this is not an accuracy figure.
 
 ## Projects that shaped the rules
 
@@ -64,6 +73,7 @@ Each of these is now a test.
 | Nikola, LNbits | A page calls a function of a script, but a bundled library made the script look like a module |
 | LNbits | Functions marked as deprecated are kept for other projects |
 | Hugo | The build tool Mage runs exported functions by name |
+| Nikola | Only the last line of a comment was read, so the words "for compatibility" above it were missed |
 
 ## How long it takes
 
@@ -78,5 +88,5 @@ Projects where nothing is found gain little in the second step.
 
 ## What this shows
 
-* Well kept projects have little unused code that can be found this way. Five of the twenty eight had none.
+* Well kept projects have little unused code that can be found this way. Six of the thirty five had none.
 * The mistakes came from code that is called without its name being written down. There will be more ways to do that than we know. So run your tests after a cleanup, and please report what it got wrong.

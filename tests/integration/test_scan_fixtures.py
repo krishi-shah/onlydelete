@@ -61,7 +61,7 @@ def test_fixture(name: str, tmp_path: Path) -> None:
         ({"m.pyi": "def lonely() -> int: ...\n"}, "text"),
         ({"Dockerfile": "RUN python -c 'import m; m.lonely()'\n"}, "text"),
         ({"n.py": "import m  # see lonely\n"}, "text"),
-        ({"n.py": "import m\n\nNAME = 'lo' + 'nely'\nprint('%sonely' % 'l')\n"}, "text"),
+        ({"n.py": "import m\n\nNAME = 'lo' + 'nely'\nprint(NAME, '%sonely' % 'l')\n"}, "text"),
         ({"n.py": "import inspect\nimport m\n\nprint(inspect.getmembers(m))\n"}, "convention"),
         ({"n.py": "import m\n\n\ndef f(x):\n    return vars(m)[x]\n\n\nf(1)\n"}, "convention"),
         ({"n.py": "import m\n\nprint(m)\n"}, "convention"),
