@@ -12,13 +12,13 @@
 Only Delete does two things:
 
 * **`onlydelete clean`** finds the unused code in your project and deletes it. It reads 16 languages. It only ever cuts, so it never adds anything to your code.
-* **`onlydelete`** checks a cleanup that someone else made, such as a person, a script or an AI agent. It proves that the change only deletes whole pieces of Python code, so that no edited line can hide among hundreds of deleted ones.
+* **`onlydelete`** checks a cleanup that someone else made, such as a person, a script or an AI agent. It proves that the change only deletes whole pieces of code, so that no edited line can hide among hundreds of deleted ones. It reads the same 16 languages.
 
 <p align="center">
   <img src="docs/assets/demo.gif" alt="Animated demo in two parts. First, onlydelete clean deletes an unused function from a Python file and another from a TypeScript file. Then a cleanup deletes an unused function but also changes return user.is_admin to return True, and onlydelete rejects it." width="100%">
 </p>
 
-We tried it on 44 merged pull requests from different projects that say they remove unused or dead code. Only Delete could prove it for 14 of them. The other 30 also edited code, removed single lines inside a function, or changed files that are not Python. For those, it names the files that need a closer look.
+We tried the check on 44 merged pull requests from different Python projects that say they remove unused or dead code. Only Delete could prove it for 14 of them. The others also edited code, removed single lines inside a function, or changed files such as settings and documents. For those, it names the files that need a closer look. [bench/check.md](bench/check.md) has the results for the other languages.
 
 ## Quick start
 
@@ -34,7 +34,7 @@ Commit your work, go to the folder of your project, and run:
 onlydelete clean
 ```
 
-It deletes the code right away and lists everything that it deleted. Then run your tests. If something is missing, this brings all of it back:
+It deletes the code right away and lists everything that it deleted. Before it writes a file, the check below has to accept the result. Then run your tests. If something is missing, this brings all of it back:
 
 ```text
 git restore :/
@@ -130,7 +130,7 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: krishi-shah/onlydelete@v0.4.0
+      - uses: krishi-shah/onlydelete@v0.6.0
 ```
 
 The list of removed names appears in the summary of the run. For other events, set the inputs `base` and `head`. If the checkout is not in the workspace folder, set `path`.
@@ -141,8 +141,8 @@ Keep it in a job of its own, so that no code from the pull request runs before i
 
 1. It reads both versions of every changed file. It never runs your code, and it never changes your files.
 2. It looks for a way to turn the old file into the new one by copying lines byte for byte and skipping whole units. If there is none, the change is rejected. A deleted file counts as one whole unit. An import line may be written again, but only with fewer names.
-3. It compares the syntax trees and docstrings, so the code that is left must still mean the same.
-4. It checks that a removed name does not fall back to an earlier definition in the same file.
+3. It compares the syntax trees, so the code that is left must still be read in the same way.
+4. It checks that a removed name does not get its value from somewhere else in the same file.
 
 An edited constant, a deleted `not`, an added `pass`, a new or renamed file and reformatted code are all rejected. Blank lines beside a removed unit may go with it, and so may the comments that touch a removed function, class or constant.
 
@@ -153,6 +153,14 @@ TIMEOUT = 10
 TIMEOUT = 60
 ```
 
+Other languages have traps of their own, and the check knows these:
+
+* Without `void save(int id)`, a call can end up in `void save(long id)`. So one of several functions with the same name cannot go alone.
+* Without a method that is marked `override`, the one from the parent class runs.
+* An attribute, a decorator or a comment such as `// @ts-ignore` would move on to the next function, so it has to go too.
+* Without the function above it, the text `"use strict"` can become a directive.
+* In a group of Go constants with `iota`, removing one line changes the values below it.
+
 ## Limits
 
 * `clean` can be wrong. It cannot see uses in other projects, in files that git ignores, or in names that a program puts together while it runs. Run your tests after it.
@@ -161,8 +169,10 @@ TIMEOUT = 60
 * The check looks at one file at a time. A removed name can still get a value from elsewhere, for example a method from a base class, or a function from a star import.
 * A constant is one name at the top level of a file that gets plain data, such as `LIMIT = 60 * 60`. Anything that calls a function or reads another name is rejected, and so are class attributes and names such as `__all__`.
 * It rejects some changes that may be fine but that it cannot prove, such as any constant in a file with a star import.
-* The check reads Python only. Any other file can be deleted as a whole, but a change inside it is rejected. So it cannot confirm what `clean` deleted in other languages.
-* It reads code with the Python version that it runs on. If your code uses newer syntax, install it with a newer Python: `uv tool install --python 3.14 ...`
+* The check rejects a file if its parser cannot read all of it. In C and C++ that is common, because of macros. `clean` leaves such files alone too.
+* Outside these 16 languages, such as in JSON or CSS, a file can be deleted as a whole, but a change inside it is rejected.
+* In languages other than Python, a name that is still written in the same file counts as used, so the check can reject a deletion that is fine.
+* It reads Python code with the Python version that it runs on. If your code uses newer syntax, install it with a newer Python: `uv tool install --python 3.14 ...`
 
 ## Similar tools
 
