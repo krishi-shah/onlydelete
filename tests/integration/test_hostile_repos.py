@@ -124,3 +124,57 @@ def test_git_is_only_taken_from_full_paths(repo: Path) -> None:
     result = verify(repo, PATH=os.pathsep.join(["", ".", "bin"]))
     assert result.returncode == 2
     assert "git was not found" in result.stderr
+
+
+@pytest.mark.parametrize("command", [["tag", "HEAD~1"], ["branch", "HEAD~1"]])
+def test_a_second_ref_with_the_same_name_is_not_trusted(repo: Path, command: list[str]) -> None:
+    commit(repo)
+    (repo / "m.py").write_text("x = 2\n", newline="\n")
+    commit(repo)
+    git(repo, "config", "core.warnAmbiguousRefs", "false")
+    git(repo, "branch", "base", "HEAD~1")
+    if command[0] == "tag":
+        name = "base"
+        git(repo, "tag", name, "HEAD")
+    else:  # a branch that is named like the short form of another commit
+        name = git(repo, "rev-parse", "--short", "HEAD~1")
+        git(repo, "branch", name, "HEAD")
+    code = "from onlydelete.cli import app; app()"
+    result = subprocess.run(
+        [sys.executable, "-c", code, "verify", name, "HEAD"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2, result.stdout
+    assert "more than one" in result.stderr
+
+
+def test_a_file_named_like_a_commit_does_not_stop_the_check(repo: Path) -> None:
+    commit(repo)
+    (repo / git(repo, "rev-parse", "HEAD")).write_text("x")
+    (repo / "m.py").write_text(DONE, newline="\n")
+    commit(repo)
+    result = verify(repo)
+    assert result.returncode == 4, result.stderr
+
+
+def test_a_bare_repo_planted_in_a_folder_is_not_used(repo: Path) -> None:
+    (repo / "m.py").write_text(LIVE, newline="\n")
+    commit(repo)
+    (repo / "m.py").write_text(DONE, newline="\n")
+    commit(repo)
+    planted = repo / "docs"
+    git(repo, "clone", "-q", "--bare", str(repo), str(planted))
+    assert verify(planted).returncode == 2
+    assert verify(planted, GIT_DIR=".").returncode == 0  # chosen on purpose, for example by a hook
+
+
+def test_problems_cannot_send_control_codes(repo: Path) -> None:
+    (repo / "m.py").write_bytes(b"# coding: utf-8\nx = 1\n")
+    commit(repo)
+    (repo / "m.py").write_bytes("x = \u202e1\n".encode())
+    commit(repo)
+    result = verify(repo, PYTHONUTF8="1")
+    assert result.returncode == 4
+    assert "\u202e" not in result.stdout

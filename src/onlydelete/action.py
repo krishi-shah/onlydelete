@@ -11,7 +11,7 @@ from onlydelete.gitops import GitError, changes_between, parents, resolve_commit
 from onlydelete.report import as_text, is_clean
 from onlydelete.verifier import verify_change
 
-_SUMMARY_LIMIT = 500_000  # GitHub drops a summary above 1 MiB
+_SUMMARY_LIMIT = 900_000  # bytes, because GitHub drops a summary above 1 MiB
 
 
 class SetupError(Exception):
@@ -65,9 +65,15 @@ def _show(text: str, env: Mapping[str, str]) -> None:
     print(f"::stop-commands::{token}\n{text}\n::{token}::")
     if summary := env.get("GITHUB_STEP_SUMMARY"):
         # Indented lines are always plain text in Markdown, while a fence could be closed early.
-        block = "\n".join(f"    {line}" for line in text[:_SUMMARY_LIMIT].splitlines())
-        with Path(summary).open("a", encoding="utf-8", errors="replace") as file:
-            file.write(f"### Only Delete\n\n{block}\n\n")
+        block = "\n".join(f"    {line}" for line in text.splitlines()).encode(errors="replace")
+        note = (
+            "\n\nThis list was cut short. The log has all of it."
+            if len(block) > _SUMMARY_LIMIT
+            else ""
+        )
+        shown = block[:_SUMMARY_LIMIT].decode(errors="ignore") + note
+        with Path(summary).open("a", encoding="utf-8") as file:
+            file.write(f"### Only Delete\n\n{shown}\n\n")
 
 
 if __name__ == "__main__":

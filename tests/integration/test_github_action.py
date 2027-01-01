@@ -134,6 +134,17 @@ def test_file_names_cannot_send_commands_or_break_the_summary(
     assert "```" not in shown
 
 
+def test_a_long_report_still_fits_in_the_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = "".join(f"def {'é' * 90}{n}(): pass\n" for n in range(6000)) + "y()\n"
+    pull = start(tmp_path, monkeypatch, [{"big.py": source}, {"big.py": "y()\n"}])
+    env = {**pull.env, "INPUT_BASE": "HEAD^2^", "INPUT_HEAD": "HEAD^2"}
+    assert run(env) == 0
+    assert pull.summary.stat().st_size < 1024 * 1024
+    assert "cut short" in pull.summary.read_text(encoding="utf-8")
+
+
 def test_action_file_keeps_the_pull_request_out() -> None:
     text = (Path(__file__).resolve().parents[2] / "action.yml").read_text(encoding="utf-8")
     script = text[text.index("steps:") :]
