@@ -2,7 +2,22 @@
 
 > The AI that makes your codebase smaller.
 
-**Early development. Not usable yet.** The command line tool installs, but it cannot find or delete anything so far.
+**Early development.** One command works today: `onlydelete verify`. Finding and deleting dead code is not built yet.
+
+## Check that a cleanup only deletes
+
+```text
+uv tool install git+https://github.com/krishi-shah/onlydelete
+onlydelete verify main my-cleanup-branch
+```
+
+Run it inside a git repository. It compares two commits and passes only if every change removes whole Python functions, classes, methods or imports. An edited line, a new file or a deleted `not` makes it exit with code 4, so it can guard a cleanup in CI. Add `--json` for a result that scripts can read.
+
+It compares the two commits directly. If `main` has moved on since the branch started, use the commit where they split, which `git merge-base main my-cleanup-branch` prints.
+
+It does **not** tell you whether the deleted code was unused. It also rejects changes that may be fine but that it cannot prove, such as deleting a whole file, removing a constant, or removing one name from a shared import line.
+
+## Where this is going
 
 Only Delete will be a command line tool that removes dead code from Python projects that use pytest and git. It is built around three promises:
 
