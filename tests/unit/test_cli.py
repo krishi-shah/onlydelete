@@ -19,11 +19,10 @@ def test_help_exits_zero() -> None:
     assert "Only Delete" in plain(result.output)
 
 
-def test_no_arguments_shows_help() -> None:
-    result = runner.invoke(app, [])
-    assert result.exit_code == 2
-    assert "Usage" in plain(result.output)
-    assert "--version" in plain(result.output)
+def test_help_lists_the_options_and_all_three_forms() -> None:
+    output = plain(runner.invoke(app, ["--help"]).output)
+    for part in ("Usage", "--version", "--json", "BRANCH", "BASE HEAD"):
+        assert part in output
 
 
 def test_version_matches_metadata() -> None:
@@ -32,7 +31,7 @@ def test_version_matches_metadata() -> None:
     assert plain(result.output).strip() == f"onlydelete {version('onlydelete')}"
 
 
-def test_unknown_command_exits_two() -> None:
+def test_unknown_name_exits_two() -> None:
     result = runner.invoke(app, ["nonsense"])
     assert result.exit_code == 2
     assert "nonsense" in plain(result.output)

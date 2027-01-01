@@ -11,7 +11,7 @@ def is_clean(reports: Sequence[FileReport]) -> bool:
 
 def as_text(reports: Sequence[FileReport]) -> str:
     if not reports:
-        return "Nothing changed between these commits."
+        return "Nothing changed."
     lines = []
     for report in reports:
         lines.append(printable(report.path))
@@ -21,7 +21,7 @@ def as_text(reports: Sequence[FileReport]) -> str:
         removed = sum(report.lines_removed for report in reports)
         lines.append(f"Only deletions. Lines removed: {removed}. Added lines: 0")
     else:
-        lines.append("This change does more than delete whole units.")
+        lines.append("Not only deletions. The rejected files are listed above.")
     return "\n".join(lines)
 
 

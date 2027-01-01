@@ -220,9 +220,9 @@ def _explain(
     ends = [s for s in waiting[len(old)] if s.new == len(new) and s.move != "skipping"]
     if not ends:
         furthest = max([furthest, *(s.new for s in waiting[len(old)])])
+        place = min(furthest + 1, max(len(new), 1))
         raise _Rejected(
-            f"more than whole deletions: no set of allowed removals explains the new file "
-            f"at or before line {min(furthest + 1, max(len(new), 1))}"
+            f"something changed that is not a whole deletion, at or before line {place}"
         )
     cuts, step = [], ends[0]
     while step != first:

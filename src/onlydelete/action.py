@@ -29,7 +29,7 @@ def run(env: Mapping[str, str]) -> int:
     _show(as_text(reports), env)
     if is_clean(reports):
         return 0
-    print("::error::This change does more than delete whole units. The log lists the files.")
+    print("::error::This change does more than delete. The log lists the files.")
     return 4
 
 
