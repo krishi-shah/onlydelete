@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="Only Delete: deletes unused code, and nothing else" width="100%">
+  <img src="https://raw.githubusercontent.com/krishi-shah/onlydelete/main/docs/assets/banner.svg" alt="Only Delete: deletes unused code, and nothing else" width="100%">
 </p>
 
 <p align="center">
   <a href="https://github.com/krishi-shah/onlydelete/actions/workflows/ci.yml"><img src="https://github.com/krishi-shah/onlydelete/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <img src="https://img.shields.io/badge/python-3.11%20to%203.14-3776AB" alt="Python 3.11 to 3.14">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT license"></a>
+  <a href="https://github.com/krishi-shah/onlydelete/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-2ea44f" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/status-early%20development-f0883e" alt="Status: early development">
 </p>
 
@@ -15,10 +15,10 @@ Only Delete does two things:
 * **`onlydelete`** checks a cleanup that someone else made, such as a person, a script or an AI agent. It proves that the change only deletes whole pieces of code, so that no edited line can hide among hundreds of deleted ones. It reads the same 16 languages.
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="Animated demo in two parts. First, onlydelete clean deletes an unused function from a Python file and another from a TypeScript file. Then a cleanup deletes an unused function but also changes return user.is_admin to return True, and onlydelete rejects it." width="100%">
+  <img src="https://raw.githubusercontent.com/krishi-shah/onlydelete/main/docs/assets/demo.gif" alt="Animated demo in two parts. First, onlydelete clean deletes an unused function from a Python file and another from a TypeScript file. Then a cleanup deletes an unused function but also changes return user.is_admin to return True, and onlydelete rejects it." width="100%">
 </p>
 
-We tried the check on 44 merged pull requests from different Python projects that say they remove unused or dead code. Only Delete could prove it for 14 of them. The others also edited code, removed single lines inside a function, or changed files such as settings and documents. For those, it names the files that need a closer look. [bench/check.md](bench/check.md) has the results for the other languages.
+We tried the check on 44 merged pull requests from different Python projects that say they remove unused or dead code. Only Delete could prove it for 14 of them. The others also edited code, removed single lines inside a function, or changed files such as settings and documents. For those, it names the files that need a closer look. [bench/check.md](https://github.com/krishi-shah/onlydelete/blob/main/bench/check.md) has the results for the other languages.
 
 ## Quick start
 
@@ -77,7 +77,7 @@ keep = ["shop.api.*"]
 exclude = ["legacy/"]
 ```
 
-**No tool can be sure that code is unused.** We tried `clean` on real projects and read what it deleted. [bench/clean.md](bench/clean.md) has the results, including the mistakes that we found and fixed.
+**No tool can be sure that code is unused.** We tried `clean` on real projects and read what it deleted. [bench/clean.md](https://github.com/krishi-shah/onlydelete/blob/main/bench/clean.md) has the results, including the mistakes that we found and fixed.
 
 ## Check a cleanup
 
@@ -176,7 +176,7 @@ Other languages have traps of their own, and the check knows these:
 
 ## Similar tools
 
-[docs/competitors.md](docs/competitors.md) covers similar tools.
+[docs/competitors.md](https://github.com/krishi-shah/onlydelete/blob/main/docs/competitors.md) covers similar tools.
 
 ## Development
 
@@ -191,4 +191,4 @@ Found a change that Only Delete accepts but should not? That is the most serious
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/krishi-shah/onlydelete/blob/main/LICENSE)
