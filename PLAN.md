@@ -169,15 +169,21 @@ The engine takes candidate IDs, never text. Supported operations:
 | --- | --- |
 | Remove function, class or method | Remove the full node, including decorators and the comment block touching it from above |
 | Remove an import statement | Remove the whole statement |
-| Remove one name from an import | Remove that name and one adjacent comma |
+| Remove one name from an import | Only when the name sits on its own lines inside brackets. Otherwise keep it and report it. |
 | Remove a declared package | Remove that one entry from the manifest |
+
+**The engine only ever removes whole lines.** Turning `from a import b, c` into `from a import b` rewrites a line, and git counts that as one added line, which would break "Added lines: 0". The cost is that some unused names stay in shared import lines.
 
 Refuse the operation when:
 
 * The parent block would be left empty. Adding `pass` would be adding code. Keep it, unless the parent is also an approved candidate.
 * Several statements share one line.
+* The text after the unit would turn into a docstring, or a comment would move up and change the file encoding.
+* It is a `__future__` import or a star import.
 * The file does not parse, or its encoding cannot be preserved.
 * The file changed since the scan. Compare a stored SHA 256.
+
+Comments that touch the unit at the same indent go with it, except a block at the top of the file, which may be a license or an encoding line. Of the two blank gaps around a unit, the longer one stays.
 
 The engine only cuts byte ranges. It never adjusts line endings, encoding or the end of the file. If the last function of a file with no final newline is removed, the newline before it stays, because trimming it would make git show an added line. Never run a formatter.
 
@@ -191,6 +197,8 @@ The engine only cuts byte ranges. It never adjusts line endings, encoding or the
 4. **No new files, renames or mode changes.**
 5. Python files still parse.
 6. **Bytes match:** the final bytes equal the original bytes with the removed ranges cut out. The verifier works out those ranges itself, and never takes them from the engine. This catches whitespace edits that rule 1 ignores.
+
+How it is built: the verifier searches for any way to turn the old file into the new one by copying lines byte for byte and skipping whole units. This enforces rules 1, 2 and 6 at once. It then compares syntax trees and docstrings for rule 3. Blank lines and comments beside a removed unit may stay or go.
 
 The verifier has two modes:
 
