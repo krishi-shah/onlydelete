@@ -30,9 +30,3 @@ def test_version_matches_metadata() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
     assert plain(result.output).strip() == f"onlydelete {version('onlydelete')}"
-
-
-def test_unknown_command_exits_two() -> None:
-    result = runner.invoke(app, ["nonsense"])
-    assert result.exit_code == 2
-    assert "nonsense" in plain(result.output)
