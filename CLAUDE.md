@@ -14,7 +14,7 @@ Python CLI that removes dead code and can never add any. PLAN.md is the source o
 ## Commands
 * Tests: uv run pytest -q
 * Lint: uv run ruff check . && uv run ruff format --check .
-* Types: uv run mypy src
+* Types: uv run mypy
 
 ## Git
 * Commit as Krishi Shah using the configured git identity.

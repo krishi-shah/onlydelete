@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -19,7 +20,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run mypy src
+      - run: uv run mypy
 
   test:
     name: Tests on ${{ matrix.os }}, Python ${{ matrix.python }}
@@ -39,4 +40,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
       - run: uv run pytest -q
-      - run: uv run onlydelete --help
+      - run: uv build --wheel
+      - name: Run the built wheel in a clean environment
+        shell: bash
+        run: uv run --isolated --no-project --with dist/*.whl onlydelete --help

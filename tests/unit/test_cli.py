@@ -15,17 +15,18 @@ def test_help_exits_zero() -> None:
 
 def test_no_arguments_shows_help() -> None:
     result = runner.invoke(app, [])
+    assert result.exit_code == 2
     assert "Usage" in result.output
-    assert "Traceback" not in result.output
-    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "--version" in result.output
 
 
 def test_version_matches_metadata() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert version("onlydelete") in result.output
+    assert result.output.strip() == f"onlydelete {version('onlydelete')}"
 
 
 def test_unknown_command_exits_two() -> None:
     result = runner.invoke(app, ["nonsense"])
     assert result.exit_code == 2
+    assert "nonsense" in result.output

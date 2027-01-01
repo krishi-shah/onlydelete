@@ -46,4 +46,5 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.mypy]
 strict = true
-files = ["src"]
+files = ["src", "tests"]
+exclude = ["tests/fixtures/"]
